@@ -46,7 +46,10 @@ jobs:
           Package Installer → launch once → press **R1** in the library to copy your PS2 BIOS and
           game ISOs from a USB drive (exFAT), or copy them to \`/data/ps2emu/bios\` and \`/data/ps2emu/isos\`.
 
-          **Status:** the game library, BIOS/ISO detection, cover art and the USB file manager work.
+          **New in this build:** see the README. Highlights: modern 1080p interface, rip PS2 discs
+          from a disc drive (L1), copy games and BIOS from USB (R1), PS4 Pro mode, JIT recompilers.
+
+          **Status:** the game library, BIOS/ISO detection, cover art, USB copy and disc ripping work.
           Commercial games do not boot yet. See the README for the full status and roadmap.
           NOTES
             sed -i 's/^          //' notes.md
