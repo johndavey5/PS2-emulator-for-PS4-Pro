@@ -3,10 +3,14 @@
 #include "common/log.h"
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 
 GS::GS(Intc& intc) : intc_(intc), vram_(new u8[kVramSize]()) { reset(); }
 
+GS::~GS() { set_threaded(false); }
+
 void GS::reset() {
+    sync();
     std::memset(vram_.get(), 0, kVramSize);
     pmode_ = smode1_ = smode2_ = 0;
     dispfb_[0] = dispfb_[1] = display_[0] = display_[1] = 0;
@@ -56,6 +60,7 @@ void GS::write_priv(u32 addr, u64 v) {
         case 0x00D0: extwrite_ = v; break;
         case 0x00E0: bgcolor_ = v; break;
         case 0x1000:
+            if (v & 0x200) sync();
             if (v & 0x200) {  // RESET
                 vcount_ = 0;
                 trx_active_ = false;
@@ -90,7 +95,7 @@ void GS::vblank_start() {
 void GS::vblank_end() {}
 
 // ---------------- General registers ----------------
-void GS::write_packed(u32 reg, const u128& d) {
+void GS::exec_packed(u32 reg, const u128& d) {
     switch (reg) {
         case 0x01:  // RGBAQ: Q comes from the last ST
             rgbaq_ = (d.w[0] & 0xFF) | ((u64)(d.w[1] & 0xFF) << 8) | ((u64)(d.w[2] & 0xFF) << 16) |
@@ -109,22 +114,22 @@ void GS::write_packed(u32 reg, const u128& d) {
         case 0x04: {  // XYZF2 / XYZF3 (ADC bit 111)
             u64 v = (d.w[0] & 0xFFFF) | ((u64)(d.w[1] & 0xFFFF) << 16) | ((u64)((d.w[2] >> 4) & 0xFFFFFF) << 32) |
                     ((u64)((d.w[3] >> 4) & 0xFF) << 56);
-            write_reg((d.w[3] >> 15) & 1 ? 0x0C : 0x04, v);
+            exec_reg((d.w[3] >> 15) & 1 ? 0x0C : 0x04, v);
             break;
         }
         case 0x05: {  // XYZ2 / XYZ3
             u64 v = (d.w[0] & 0xFFFF) | ((u64)(d.w[1] & 0xFFFF) << 16) | ((u64)d.w[2] << 32);
-            write_reg((d.w[3] >> 15) & 1 ? 0x0D : 0x05, v);
+            exec_reg((d.w[3] >> 15) & 1 ? 0x0D : 0x05, v);
             break;
         }
-        case 0x0A: write_reg(0x0A, (u64)((d.w[3] >> 4) & 0xFF) << 56); break;
-        case 0x0E: write_reg(d.w[2] & 0xFF, d.d[0]); break;  // A+D
+        case 0x0A: exec_reg(0x0A, (u64)((d.w[3] >> 4) & 0xFF) << 56); break;
+        case 0x0E: exec_reg(d.w[2] & 0xFF, d.d[0]); break;  // A+D
         case 0x0F: break;                                    // NOP
-        default: write_reg(reg, d.d[0]); break;
+        default: exec_reg(reg, d.d[0]); break;
     }
 }
 
-void GS::write_reg(u32 reg, u64 v) {
+void GS::exec_reg(u32 reg, u64 v) {
     switch (reg) {
         case 0x00:
             prim_ = v;
@@ -197,7 +202,7 @@ void GS::write_reg(u32 reg, u64 v) {
         case 0x51: trxpos_ = v; break;
         case 0x52: trxreg_ = v; break;
         case 0x53: trxdir_ = v; begin_transfer(); break;
-        case 0x54: write_hwreg(v); break;
+        case 0x54: exec_hwreg(v); break;
         case 0x60: {  // SIGNAL
             u32 mask = (u32)(v >> 32);
             u32 id = (u32)siglblid_;
@@ -263,5 +268,96 @@ void GS::vertex_kick(bool draw) {
         case 2: vq_[0] = vq_[1]; vcount_ = 1; break;
         case 4: vq_[0] = vq_[1]; vq_[1] = vq_[2]; vcount_ = 2; break;
         case 5: vq_[1] = vq_[2]; vcount_ = 2; break;
+    }
+}
+
+// ---------------- GS thread ----------------
+// The drawing side of the GS runs on its own thread. GIF writes are queued in order;
+// SIGNAL/FINISH/LABEL (interrupt + CSR state the EE polls) are applied immediately.
+static bool is_sync_reg(u32 reg) { return reg >= 0x60 && reg <= 0x62; }
+
+void GS::write_reg(u32 reg, u64 v) {
+    if (is_sync_reg(reg) || !threaded_) { exec_reg(reg, v); return; }
+    u128 d;
+    d.d[0] = v;
+    push(Cmd::Reg, reg, d);
+}
+
+void GS::write_packed(u32 reg, const u128& d) {
+    if (reg == 0x0E && is_sync_reg(d.w[2] & 0xFF)) { exec_reg(d.w[2] & 0xFF, d.d[0]); return; }
+    if (!threaded_) { exec_packed(reg, d); return; }
+    push(Cmd::Packed, reg, d);
+}
+
+void GS::write_hwreg(u64 data) {
+    if (!threaded_) { exec_hwreg(data); return; }
+    u128 d;
+    d.d[0] = data;
+    push(Cmd::Hwreg, 0, d);
+}
+
+void GS::push(Cmd::Kind kind, u32 reg, const u128& d) {
+    u64 h = head_.load(std::memory_order_relaxed);
+    while (h - tail_.load(std::memory_order_acquire) >= kQueueSize) std::this_thread::yield();  // full
+    Cmd& c = queue_[h & (kQueueSize - 1)];
+    c.kind = kind;
+    c.reg = reg;
+    c.data = d;
+    head_.store(h + 1, std::memory_order_release);
+    if (worker_sleeping_.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> l(mu_);
+        cv_.notify_one();
+    }
+}
+
+void GS::sync() {
+    if (!threaded_) return;
+    while (tail_.load(std::memory_order_acquire) != head_.load(std::memory_order_relaxed)) std::this_thread::yield();
+}
+
+void GS::worker() {
+    while (!quit_.load(std::memory_order_acquire)) {
+        u64 t = tail_.load(std::memory_order_relaxed);
+        if (t == head_.load(std::memory_order_acquire)) {
+            // Spin briefly (commands usually arrive in bursts), then sleep.
+            bool got = false;
+            for (int i = 0; i < 4000 && !got; i++) got = t != head_.load(std::memory_order_acquire);
+            if (!got) {
+                std::unique_lock<std::mutex> l(mu_);
+                worker_sleeping_.store(true, std::memory_order_release);
+                cv_.wait_for(l, std::chrono::milliseconds(2), [&] {
+                    return quit_.load() || t != head_.load(std::memory_order_acquire);
+                });
+                worker_sleeping_.store(false, std::memory_order_release);
+            }
+            continue;
+        }
+        const Cmd& c = queue_[t & (kQueueSize - 1)];
+        switch (c.kind) {
+            case Cmd::Reg: exec_reg(c.reg, c.data.d[0]); break;
+            case Cmd::Packed: exec_packed(c.reg, c.data); break;
+            case Cmd::Hwreg: exec_hwreg(c.data.d[0]); break;
+        }
+        tail_.store(t + 1, std::memory_order_release);
+    }
+}
+
+void GS::set_threaded(bool on) {
+    if (on == threaded_) return;
+    if (on) {
+        queue_.resize(kQueueSize);
+        head_ = tail_ = 0;
+        quit_ = false;
+        threaded_ = true;
+        thread_ = std::thread([this] { worker(); });
+    } else {
+        sync();
+        quit_ = true;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            cv_.notify_one();
+        }
+        if (thread_.joinable()) thread_.join();
+        threaded_ = false;
     }
 }

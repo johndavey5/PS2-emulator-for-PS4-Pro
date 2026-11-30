@@ -303,10 +303,12 @@ static void test_iop_jit_fuzz() {
     CHECK_EQ(mismatches, 0);
 }
 
-static void test_gs() {
-    std::printf("GS: swizzle round trip, sprite, triangle, texture\n");
+static void test_gs_impl(bool threaded) {
+    std::printf("GS: swizzle round trip, sprite, triangle, texture%s\n", threaded ? " (GS thread)" : "");
     Intc intc;
     GS gs(intc);
+    gs.set_threaded(threaded);
+    auto rp = [&](u32 psm, u32 bp, u32 bw, u32 x, u32 y) { gs.sync(); return gs.read_pixel(psm, bp, bw, x, y); };
     // Every format: write then read back a gradient.
     for (u32 psm : {GS::PSMCT32, GS::PSMCT16, GS::PSMCT16S, GS::PSMT8, GS::PSMT4, GS::PSMZ32, GS::PSMZ16}) {
         bool ok = true;
@@ -335,17 +337,17 @@ static void test_gs() {
     gs.write_reg(0x01, 0x800000FFull);
     gs.write_reg(0x05, (10 << 4) | ((u64)(10 << 4) << 16));
     gs.write_reg(0x05, (20 << 4) | ((u64)(20 << 4) << 16));
-    CHECK_EQ(gs.read_pixel(GS::PSMCT32, 0, 10, 15, 15), 0x800000FFu);
-    CHECK_EQ(gs.read_pixel(GS::PSMCT32, 0, 10, 20, 15), 0u);  // right edge exclusive
-    CHECK_EQ(gs.read_pixel(GS::PSMCT32, 0, 10, 9, 15), 0u);
+    CHECK_EQ(rp(GS::PSMCT32, 0, 10, 15, 15), 0x800000FFu);
+    CHECK_EQ(rp(GS::PSMCT32, 0, 10, 20, 15), 0u);  // right edge exclusive
+    CHECK_EQ(rp(GS::PSMCT32, 0, 10, 9, 15), 0u);
     // Gouraud triangle
     gs.write_reg(0x00, 3 | 8);
     gs.write_reg(0x01, 0x800000FFull); gs.write_reg(0x05, (100 << 4) | ((u64)(100 << 4) << 16));
     gs.write_reg(0x01, 0x8000FF00ull); gs.write_reg(0x05, (200 << 4) | ((u64)(100 << 4) << 16));
     gs.write_reg(0x01, 0x80FF0000ull); gs.write_reg(0x05, (100 << 4) | ((u64)(200 << 4) << 16));
-    u32 c = gs.read_pixel(GS::PSMCT32, 0, 10, 120, 120);
+    u32 c = rp(GS::PSMCT32, 0, 10, 120, 120);
     CHECK_EQ((c & 0xFF) > 0x80, true);   // near the red vertex
-    CHECK_EQ(gs.read_pixel(GS::PSMCT32, 0, 10, 180, 180), 0u);  // outside the hypotenuse
+    CHECK_EQ(rp(GS::PSMCT32, 0, 10, 180, 180), 0u);  // outside the hypotenuse
 
     // Host->local upload of a 8x8 texture (PSMCT32 at block 0x2000) then textured sprite (decal).
     gs.write_reg(0x50, ((u64)0x2000 << 32) | (1ull << 48) | ((u64)GS::PSMCT32 << 56));
@@ -356,15 +358,17 @@ static void test_gs() {
         u32 p0 = 0xFF00FF00u + i * 2, p1 = 0xFF00FF00u + i * 2 + 1;
         gs.write_hwreg(p0 | ((u64)p1 << 32));
     }
-    CHECK_EQ(gs.read_pixel(GS::PSMCT32, 0x2000, 1, 3, 2), 0xFF00FF00u + 19);
+    CHECK_EQ(rp(GS::PSMCT32, 0x2000, 1, 3, 2), 0xFF00FF00u + 19);
     // TEX0: TBP=0x2000, TBW=1, PSM=CT32, TW=TH=3, TCC=1, TFX=decal
     u64 tex0 = 0x2000 | (1ull << 14) | (3ull << 26) | (3ull << 30) | (1ull << 34) | (1ull << 35);
     gs.write_reg(0x06, tex0);
     gs.write_reg(0x00, 6 | 0x10 | 0x100);  // sprite, TME, FST (UV)
     gs.write_reg(0x03, 0); gs.write_reg(0x05, (300 << 4) | ((u64)(300 << 4) << 16));
     gs.write_reg(0x03, (8 << 4) | ((u64)(8 << 4) << 16)); gs.write_reg(0x05, (308 << 4) | ((u64)(308 << 4) << 16));
-    CHECK_EQ(gs.read_pixel(GS::PSMCT32, 0, 10, 303, 302), 0xFF00FF00u + 19);
+    CHECK_EQ(rp(GS::PSMCT32, 0, 10, 303, 302), 0xFF00FF00u + 19);
 }
+
+static void test_gs() { test_gs_impl(false); test_gs_impl(true); }
 
 static void test_bios_scanner() {
     std::printf("BIOS identification\n");

@@ -129,8 +129,19 @@ void GS::render_span_pixel(int x, int y, u32 z, u32 rgba, float s, float t, floa
 
     u32 fbp = (c.frame & 0x1FF) * 32, fbw = (c.frame >> 16) & 0x3F, fpsm = (c.frame >> 24) & 0x3F;
     u32 fbmsk = (u32)(c.frame >> 32);
-    u32 dst = read_pixel(fpsm, fbp, fbw, x, y);
     bool fb16 = fpsm == PSMCT16 || fpsm == PSMCT16S || fpsm == PSMZ16 || fpsm == PSMZ16S;
+    // Compute the frame buffer address once; read and write through it.
+    u32* fp32 = nullptr;
+    u16* fp16 = nullptr;
+    switch (fpsm) {
+        case PSMCT32: case PSMCT24: fp32 = (u32*)vram_.get() + addr32(fbp, fbw, x, y); break;
+        case PSMZ32: case PSMZ24: fp32 = (u32*)vram_.get() + addrz32(fbp, fbw, x, y); break;
+        case PSMCT16: fp16 = (u16*)vram_.get() + addr16(fbp, fbw, x, y); break;
+        case PSMCT16S: fp16 = (u16*)vram_.get() + addr16s(fbp, fbw, x, y); break;
+        case PSMZ16: fp16 = (u16*)vram_.get() + addrz16(fbp, fbw, x, y); break;
+        case PSMZ16S: fp16 = (u16*)vram_.get() + addrz16s(fbp, fbw, x, y); break;
+    }
+    u32 dst = fp32 ? (fpsm == PSMCT24 || fpsm == PSMZ24 ? (*fp32 & 0xFFFFFF) : *fp32) : fp16 ? *fp16 : read_pixel(fpsm, fbp, fbw, x, y);
 
     if (test & 0x4000) {  // DATE
         bool bit = fb16 ? (dst >> 15) & 1 : (dst >> 31) & 1;
@@ -142,7 +153,11 @@ void GS::render_span_pixel(int x, int y, u32 z, u32 rgba, float s, float t, floa
         u32 zbp = (c.zbuf & 0x1FF) * 32, zpsm = ((c.zbuf >> 24) & 0xF) | 0x30;
         u32 zmax = zpsm == PSMZ32 ? 0xFFFFFFFF : (zpsm == PSMZ24 ? 0xFFFFFF : 0xFFFF);
         z = std::min(z, zmax);
-        u32 zd = read_pixel(zpsm, zbp, fbw, x, y);
+        u32* zp32 = nullptr;
+        u16* zp16 = nullptr;
+        if (zpsm == PSMZ32 || zpsm == PSMZ24) zp32 = (u32*)vram_.get() + addrz32(zbp, fbw, x, y);
+        else zp16 = (u16*)vram_.get() + (zpsm == PSMZ16 ? addrz16(zbp, fbw, x, y) : addrz16s(zbp, fbw, x, y));
+        u32 zd = zp32 ? (zpsm == PSMZ24 ? (*zp32 & 0xFFFFFF) : *zp32) : *zp16;
         bool pass;
         switch ((test >> 17) & 3) {
             case 0: pass = false; break;
@@ -151,7 +166,10 @@ void GS::render_span_pixel(int x, int y, u32 z, u32 rgba, float s, float t, floa
             default: pass = z > zd; break;
         }
         if (!pass) return;
-        if (write_z) write_pixel(zpsm, zbp, fbw, x, y, z);
+        if (write_z) {
+            if (zp32) *zp32 = zpsm == PSMZ24 ? ((*zp32 & 0xFF000000) | (z & 0xFFFFFF)) : z;
+            else *zp16 = (u16)z;
+        }
     }
     if (!write_fb) return;
 
@@ -200,7 +218,9 @@ void GS::render_span_pixel(int x, int y, u32 z, u32 rgba, float s, float t, floa
         if (!write_alpha) m |= 0xFF000000;
         out = (out & ~m) | (dst & m);
     }
-    write_pixel(fpsm, fbp, fbw, x, y, out);
+    if (fp32) *fp32 = (fpsm == PSMCT24 || fpsm == PSMZ24) ? ((*fp32 & 0xFF000000) | (out & 0xFFFFFF)) : out;
+    else if (fp16) *fp16 = (u16)out;
+    else write_pixel(fpsm, fbp, fbw, x, y, out);
     pixels_this_frame++;
 }
 
@@ -293,50 +313,86 @@ void GS::draw_triangle() {
     bool gouraud = (cur_prim_ >> 3) & 1;
     bool uvmode = (cur_prim_ >> 8) & 1;
     bool tme = (cur_prim_ >> 4) & 1;
-    double inv_area = 1.0 / (double)area;
+    bool fge = (cur_prim_ >> 5) & 1;
 
-    auto edge = [](s64 ax, s64 ay, s64 bx, s64 by, s64 px, s64 py) {
-        return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
-    };
-    // Top-left fill rule bias
-    auto bias = [](s64 ax, s64 ay, s64 bx, s64 by) {
+    // Edge i: E(px,py) = A*px + B*py + C, with E >= 0 (plus top-left bias) inside.
+    struct Edge { s64 A, B, C, bias; };
+    auto make_edge = [](s64 ax, s64 ay, s64 bx, s64 by) {
+        Edge e;
+        e.A = -(by - ay);
+        e.B = (bx - ax);
+        e.C = -(e.A * ax + e.B * ay);
         bool top_left = (ay == by && bx < ax) || (by < ay);
-        return top_left ? 0 : -1;
+        e.bias = top_left ? 0 : -1;
+        return e;
     };
-    s64 b0 = bias(x1, y1, x2, y2), b1 = bias(x2, y2, x0, y0), b2 = bias(x0, y0, x1, y1);
+    Edge E[3] = {make_edge(x1, y1, x2, y2), make_edge(x2, y2, x0, y0), make_edge(x0, y0, x1, y1)};
+
+    // Attribute interpolation via barycentric weights l1, l2 (l0 = 1 - l1 - l2), stepped per x.
+    double inv_area = 1.0 / (double)area;
+    double dl1dx = (double)(E[1].A * 16) * inv_area, dl2dx = (double)(E[2].A * 16) * inv_area;
+    const Vertex& V0 = *v[0];
+    const Vertex& V1 = *v[1];
+    const Vertex& V2 = *v[2];
+    auto d = [](double a, double b) { return b - a; };
+    double z0 = V0.z, dz1 = d(V0.z, V1.z), dz2 = d(V0.z, V2.z);
+    double c0[4] = {(double)V0.r, (double)V0.g, (double)V0.b, (double)V0.a};
+    double c1[4] = {d(V0.r, V1.r), d(V0.g, V1.g), d(V0.b, V1.b), d(V0.a, V1.a)};
+    double c2[4] = {d(V0.r, V2.r), d(V0.g, V2.g), d(V0.b, V2.b), d(V0.a, V2.a)};
+    double t0[3], t1[3], t2[3];  // s,t,q or u,v
+    if (uvmode) {
+        t0[0] = V0.u; t1[0] = d(V0.u, V1.u); t2[0] = d(V0.u, V2.u);
+        t0[1] = V0.v; t1[1] = d(V0.v, V1.v); t2[1] = d(V0.v, V2.v);
+        t0[2] = 1; t1[2] = 0; t2[2] = 0;
+    } else {
+        t0[0] = V0.s; t1[0] = d(V0.s, V1.s); t2[0] = d(V0.s, V2.s);
+        t0[1] = V0.t; t1[1] = d(V0.t, V1.t); t2[1] = d(V0.t, V2.t);
+        t0[2] = V0.q; t1[2] = d(V0.q, V1.q); t2[2] = d(V0.q, V2.q);
+    }
+    double f0 = V0.fog, f1 = d(V0.fog, V1.fog), f2 = d(V0.fog, V2.fog);
+    u32 flat = pack_rgba(vq_[2].r, vq_[2].g, vq_[2].b, vq_[2].a);
 
     for (int y = miny; y <= maxy; y++) {
         s64 py = (s64)y << 4;
-        for (int x = minx; x <= maxx; x++) {
-            s64 px = (s64)x << 4;
-            s64 w0 = edge(x1, y1, x2, y2, px, py);
-            s64 w1 = edge(x2, y2, x0, y0, px, py);
-            s64 w2 = edge(x0, y0, x1, y1, px, py);
-            if (w0 + b0 < 0 || w1 + b1 < 0 || w2 + b2 < 0) continue;
-            double l0 = w0 * inv_area, l1 = w1 * inv_area, l2 = w2 * inv_area;
-            u32 z = (u32)std::min(4294967295.0, std::max(0.0, l0 * v[0]->z + l1 * v[1]->z + l2 * v[2]->z));
-            u32 col;
-            if (gouraud) {
-                col = pack_rgba((int)(l0 * v[0]->r + l1 * v[1]->r + l2 * v[2]->r + 0.5),
-                                (int)(l0 * v[0]->g + l1 * v[1]->g + l2 * v[2]->g + 0.5),
-                                (int)(l0 * v[0]->b + l1 * v[1]->b + l2 * v[2]->b + 0.5),
-                                (int)(l0 * v[0]->a + l1 * v[1]->a + l2 * v[2]->a + 0.5));
-            } else {
-                const Vertex& last = vq_[2];
-                col = pack_rgba(last.r, last.g, last.b, last.a);
+        // Exact covered x-range on this row: intersect the half-planes of the three edges.
+        int xa = minx, xb = maxx;
+        for (const Edge& e : E) {
+            s64 row = e.B * py + e.C + e.bias;  // need A*px + row >= 0, px = 16x
+            s64 a16 = e.A * 16;
+            if (a16 == 0) {
+                if (row < 0) { xa = 1; xb = 0; }
+            } else if (a16 > 0) {  // x >= ceil(-row / a16)
+                s64 num = -row;
+                s64 xmin = num >= 0 ? (num + a16 - 1) / a16 : -((-num) / a16);
+                if (xmin > xa) xa = (int)std::min<s64>(xmin, (s64)maxx + 1);
+            } else {  // x <= floor(row / -a16)
+                s64 den = -a16;
+                s64 xmax = row >= 0 ? row / den : -((-row + den - 1) / den);
+                if (xmax < xb) xb = (int)std::max<s64>(xmax, (s64)minx - 1);
             }
+        }
+        if (xa > xb) continue;
+        s64 pxa = (s64)xa << 4;
+        double l1 = (double)(E[1].A * pxa + E[1].B * py + E[1].C) * inv_area;
+        double l2 = (double)(E[2].A * pxa + E[2].B * py + E[2].C) * inv_area;
+        for (int x = xa; x <= xb; x++, l1 += dl1dx, l2 += dl2dx) {
+            double zz = z0 + dz1 * l1 + dz2 * l2;
+            u32 z = (u32)std::min(4294967295.0, std::max(0.0, zz));
+            u32 col = gouraud ? pack_rgba((int)(c0[0] + c1[0] * l1 + c2[0] * l2 + 0.5), (int)(c0[1] + c1[1] * l1 + c2[1] * l2 + 0.5),
+                                          (int)(c0[2] + c1[2] * l1 + c2[2] * l2 + 0.5), (int)(c0[3] + c1[3] * l1 + c2[3] * l2 + 0.5))
+                              : flat;
             float s = 0, t = 0, q = 1, u = 0, vv = 0;
             if (tme) {
                 if (uvmode) {
-                    u = (float)(l0 * v[0]->u + l1 * v[1]->u + l2 * v[2]->u) / 16.0f;
-                    vv = (float)(l0 * v[0]->v + l1 * v[1]->v + l2 * v[2]->v) / 16.0f;
+                    u = (float)(t0[0] + t1[0] * l1 + t2[0] * l2) / 16.0f;
+                    vv = (float)(t0[1] + t1[1] * l1 + t2[1] * l2) / 16.0f;
                 } else {
-                    s = (float)(l0 * v[0]->s + l1 * v[1]->s + l2 * v[2]->s);
-                    t = (float)(l0 * v[0]->t + l1 * v[1]->t + l2 * v[2]->t);
-                    q = (float)(l0 * v[0]->q + l1 * v[1]->q + l2 * v[2]->q);
+                    s = (float)(t0[0] + t1[0] * l1 + t2[0] * l2);
+                    t = (float)(t0[1] + t1[1] * l1 + t2[1] * l2);
+                    q = (float)(t0[2] + t1[2] * l1 + t2[2] * l2);
                 }
             }
-            u8 fog = (u8)(l0 * v[0]->fog + l1 * v[1]->fog + l2 * v[2]->fog);
+            u8 fog = fge ? (u8)(f0 + f1 * l1 + f2 * l2) : 0;
             render_span_pixel(x, y, z, col, s, t, q, fog, uvmode, u, vv);
         }
     }
@@ -344,6 +400,7 @@ void GS::draw_triangle() {
 
 // ---------------- Display output ----------------
 bool GS::get_display(std::vector<u32>& out, int& width, int& height) {
+    sync();
     int circuit = (pmode_ & 1) ? 0 : ((pmode_ & 2) ? 1 : -1);
     if (circuit < 0) return false;
     u64 fb = dispfb_[circuit], disp = display_[circuit];

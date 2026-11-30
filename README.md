@@ -10,7 +10,7 @@ It opens a console-style **game library**. Put your PS2 BIOS dump and your PS2 g
 folders, and the app detects them on launch, names each game and **downloads its cover art
 automatically**. Pick a game with ✕ to boot it.
 
-> **Status: early development (v0.06).** The library browser, the BIOS/ISO detection and the
+> **Status: early development (v0.07).** The library browser, the BIOS/ISO detection and the
 > cover art work. The emulator core has every major PS2 component implemented and unit-tested,
 > and the main CPU now has an x86-64 JIT recompiler, but it has **not yet booted a commercial
 > game**. See [Roadmap](#roadmap).
@@ -68,6 +68,11 @@ community `xlenore/ps2-covers` collection.)*
   Pro runs the emulator at its full clocks (CPU 2.13 GHz instead of 1.6 GHz) without needing the
   system's Boost Mode setting. The library header shows the mode actually active:
   *PS4 Pro mode: ON*, or a warning if the console isn't a Pro or the mode wasn't granted.
+- **Multi-core graphics**: the GS (graphics synthesizer) draws on its own thread, so rendering runs
+  on a second CPU core in parallel with the emulated CPUs. This is checked with ThreadSanitizer
+  (no data races). The software rasterizer was also reworked (exact per-row coverage spans, one
+  address computation per pixel). It is 1.5–1.6× faster and produces bit-identical output, which
+  was verified by comparing a 4 MB VRAM hash of a randomized scene against the old renderer.
 - **Built-in file manager (copy from USB)**: press **R1** in the library to browse a USB drive.
   PS2 game ISOs and BIOS dumps are recognized automatically and copied into the right folders
   with one button. The copy shows a progress bar and can be cancelled, and the library updates
@@ -108,7 +113,7 @@ or a USB drive. You must dump the BIOS from your own PS2. It is not included.
 ## Installing on PS4 / PS4 Pro
 
 1. You need a jailbroken console with a homebrew enabler (e.g. GoldHEN).
-2. Copy [`release/PS2EMU-v0.06.pkg`](release/PS2EMU-v0.06.pkg) to a USB drive (or your PKG sender) and
+2. Copy [`release/PS2EMU-v0.07.pkg`](release/PS2EMU-v0.07.pkg) to a USB drive (or your PKG sender) and
    install it with GoldHEN's Package Installer / Debug Settings → Package Installer.
 3. Launch **PS2EMU**. On a PS4 Pro the top of the library should say **PS4 Pro mode: ON**. If it
    says OFF, turn on *Settings → System → Boost Mode* as a fallback. Then get your BIOS and
@@ -191,11 +196,11 @@ What's needed to actually run games at full speed on PS4 Pro, roughly in order:
 
 1. **BIOS boot bring-up** – boot a real BIOS dump to the browser and fix what breaks (CDVD, SIF
    RPC, IOP module loading). This needs testing against a real BIOS.
-2. **Recompiler, part 2**: the EE JIT (v0.02) and IOP JIT (v0.06) are done. Next are native
+2. **Recompiler, part 2**: the EE JIT (v0.02) and IOP JIT (v0.07) are done. Next are native
    FPU/MMI translation, block linking, and a VU1 recompiler. Then testing on PS4 hardware (the
    JIT memory API is resolved at runtime and is untested on a console).
-3. **GPU renderer** for the GS (GNM/Vulkan-style on PS4) instead of the software rasterizer,
-   with upscaling.
+3. **Faster graphics**: split rasterization across several cores (the PS4 Pro has 7 usable), then
+   a GPU renderer (OpenOrbis ships an OpenGL ES 2 driver, "Piglet") with upscaling.
 4. **SPU2 audio** (currently stubbed), **memory cards** (currently reported as absent), IPU (FMV
    video), multithreading (EE / VU1 / GS on separate Jaguar cores).
 5. Per-game fixes and a compatibility list.

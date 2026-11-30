@@ -2,3 +2,4 @@ build/
 ps2emu_data/
 *.o
 build-ps4/
+build-tsan/

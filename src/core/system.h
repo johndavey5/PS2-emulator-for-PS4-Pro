@@ -39,6 +39,8 @@ public:
     // Enables the EE + IOP recompilers. Returns false if JIT memory isn't available.
     bool enable_jit(bool on) { bool a = ee_.enable_jit(on); bool b = iop_->cpu().enable_jit(iop_.get(), on); bool c = vu1_.enable_jit(on); return a && b && c; }
     VU& vu1() { return vu1_; }
+    // Draw on a separate thread / CPU core.
+    void set_gs_threaded(bool on) { gs_.set_threaded(on); }
     void run_frame();          // emulates one video frame
     void run_cycles(u64 ee_cycles);
 

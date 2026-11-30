@@ -1,6 +1,10 @@
 #pragma once
 #include "common/types.h"
+#include <atomic>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 struct Intc;
@@ -17,7 +21,12 @@ public:
     static constexpr u32 kVramSize = 4 * 1024 * 1024;
 
     explicit GS(Intc& intc);
+    ~GS();
     void reset();
+    // Runs drawing on a worker thread (second CPU core). sync() waits until it caught up.
+    void set_threaded(bool on);
+    bool threaded() const { return threaded_; }
+    void sync();
 
     // Privileged registers (0x12000000 range).
     u64 read_priv(u32 addr);
@@ -57,6 +66,27 @@ public:
     u32 pixels_this_frame = 0;
 
 private:
+    void exec_reg(u32 reg, u64 value);
+    void exec_packed(u32 reg, const u128& data);
+    void exec_hwreg(u64 data);
+
+    struct Cmd {
+        enum Kind : u32 { Reg, Packed, Hwreg } kind;
+        u32 reg;
+        u128 data;
+    };
+    static constexpr u64 kQueueSize = 1 << 17;
+    void push(Cmd::Kind kind, u32 reg, const u128& d);
+    void worker();
+    std::vector<Cmd> queue_;
+    alignas(64) std::atomic<u64> head_{0};
+    alignas(64) std::atomic<u64> tail_{0};
+    std::atomic<bool> quit_{false}, worker_sleeping_{false};
+    bool threaded_ = false;
+    std::thread thread_;
+    std::mutex mu_;
+    std::condition_variable cv_;
+
     struct Vertex {
         s32 x, y;       // 12.4 fixed point, window relative
         u32 z;

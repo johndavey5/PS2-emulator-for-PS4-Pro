@@ -187,7 +187,7 @@ void GS::begin_transfer() {
 }
 
 // Host -> local: 64 bits at a time, packed according to DPSM.
-void GS::write_hwreg(u64 data) {
+void GS::exec_hwreg(u64 data) {
     if (!trx_active_ || (trxdir_ & 3) != 0) return;
     u32 dbp = (bitbltbuf_ >> 32) & 0x3FFF, dbw = (bitbltbuf_ >> 48) & 0x3F, dpsm = (bitbltbuf_ >> 56) & 0x3F;
     u32 dsax = (trxpos_ >> 32) & 0x7FF, dsay = (trxpos_ >> 48) & 0x7FF;
@@ -217,6 +217,7 @@ void GS::write_hwreg(u64 data) {
 
 // Local -> host (used by games that read back VRAM via GIF FIFO / BUSDIR).
 bool GS::read_hwreg(u64& out) {
+    sync();
     if (!trx_active_ || (trxdir_ & 3) != 1) return false;
     u32 sbp = bitbltbuf_ & 0x3FFF, sbw = (bitbltbuf_ >> 16) & 0x3F, spsm = (bitbltbuf_ >> 24) & 0x3F;
     u32 ssax = trxpos_ & 0x7FF, ssay = (trxpos_ >> 16) & 0x7FF;

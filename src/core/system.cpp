@@ -277,5 +277,6 @@ void System::run_frame() {
     gs_.prims_this_frame = 0;
     gs_.pixels_this_frame = 0;
     run_cycles((u64)(kEEClock / fps));
+    gs_.sync();  // let the GS thread finish this frame's drawing
     frame_count++;
 }
