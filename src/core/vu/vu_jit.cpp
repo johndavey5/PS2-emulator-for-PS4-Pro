@@ -123,7 +123,7 @@ void call2(Ctx& c, const void* fn, u32 a, u32 b) {
     c.e.mov32_imm(RDX, b);
     c.e.call(fn);
 }
-void call3(Ctx& c, const void* fn, u32 a, u32 b, u32 d) {
+[[maybe_unused]] void call3(Ctx& c, const void* fn, u32 a, u32 b, u32 d) {
     c.e.mov64_rr(RDI, RBX);
     c.e.mov32_imm(RSI, a);
     c.e.mov32_imm(RDX, b);

@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -44,6 +45,8 @@ struct GameEntry {
 
 // Reads the boot serial out of SYSTEM.CNF ("BOOT2 = cdrom0:\SLUS_200.62;1" -> "SLUS-20062").
 bool detect_disc_serial(const std::string& image_path, std::string& serial, bool& is_ps1, std::string& boot_elf);
+// Same, for an optical drive device.
+bool detect_disc_serial_device(const std::string& device, std::string& serial, bool& is_ps1, std::string& boot_elf);
 
 class GameLibrary {
 public:
@@ -61,6 +64,12 @@ public:
     std::atomic<int> covers_version{0};  // bumps when a cover finishes, so the UI can reload
 
     void load_title_db();  // loads <config>/GameIndex.yaml (downloads it if missing)
+    // Title / region from the game database ("" if unknown).
+    std::string title_for(const std::string& serial);
+    std::string region_for(const std::string& serial);
+    // Cover for any serial (e.g. a disc in the drive); queues a download when missing.
+    // Returns the expected path and whether it's on disk.
+    std::string cover_for_serial(const std::string& serial, bool& ready);
     const AppPaths& paths() const { return paths_; }
 
 private:
@@ -78,4 +87,5 @@ private:
     std::atomic<bool> quit_{false};
     std::thread worker_;
     std::atomic<bool> title_db_loading_{false};
+    std::set<std::string> pending_;  // serials queued via cover_for_serial
 };

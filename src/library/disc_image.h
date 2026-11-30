@@ -10,6 +10,9 @@
 class DiscImage {
 public:
     static std::unique_ptr<DiscImage> open(const std::string& path);
+    // Opens an optical drive / block device (2048-byte sectors). The size comes from the
+    // ISO9660 volume descriptor because device nodes often don't report a file size.
+    static std::unique_ptr<DiscImage> open_device(const std::string& path);
     ~DiscImage();
 
     bool read_sector(u32 lba, u8* out2048);

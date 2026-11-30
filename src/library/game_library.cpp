@@ -5,6 +5,7 @@
 #include "common/log.h"
 #include <algorithm>
 #include <cctype>
+#include <set>
 
 static const char* kCoverUrl = "https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/";
 static const char* kGameIndexUrl = "https://raw.githubusercontent.com/PCSX2/pcsx2/master/bin/resources/GameIndex.yaml";
@@ -23,9 +24,19 @@ void AppPaths::create_all() const {
     for (auto* d : {&root, &bios, &isos, &covers, &config}) fs::make_dirs(*d);
 }
 
+static bool detect_serial_in(DiscImage* disc, std::string& serial, bool& is_ps1, std::string& boot_elf);
+
 bool detect_disc_serial(const std::string& image_path, std::string& serial, bool& is_ps1, std::string& boot_elf) {
     auto disc = DiscImage::open(image_path);
-    if (!disc) return false;
+    return disc && detect_serial_in(disc.get(), serial, is_ps1, boot_elf);
+}
+
+bool detect_disc_serial_device(const std::string& device, std::string& serial, bool& is_ps1, std::string& boot_elf) {
+    auto disc = DiscImage::open_device(device);
+    return disc && detect_serial_in(disc.get(), serial, is_ps1, boot_elf);
+}
+
+static bool detect_serial_in(DiscImage* disc, std::string& serial, bool& is_ps1, std::string& boot_elf) {
     Iso9660 iso(*disc);
     if (!iso.mount()) return false;
     Iso9660::Entry e;
@@ -224,4 +235,32 @@ void GameLibrary::load_title_db() {
         }
     }
     LOGI("library", "title database: %zu entries", title_db_.size());
+}
+
+std::string GameLibrary::title_for(const std::string& serial) {
+    std::lock_guard<std::mutex> l(mu_);
+    auto it = title_db_.find(serial);
+    return it == title_db_.end() ? "" : it->second.first;
+}
+
+std::string GameLibrary::region_for(const std::string& serial) {
+    std::lock_guard<std::mutex> l(mu_);
+    auto it = title_db_.find(serial);
+    return it == title_db_.end() ? "" : it->second.second;
+}
+
+std::string GameLibrary::cover_for_serial(const std::string& serial, bool& ready) {
+    std::string dest = fs::join(paths_.covers, serial + ".jpg");
+    ready = fs::exists(dest);
+    if (!ready && !serial.empty() && auto_download_ && !fs::exists(dest + ".missing")) {
+        std::lock_guard<std::mutex> l(q_mu_);
+        bool queued = false;
+        for (auto& j : queue_) queued |= j.first == serial;
+        if (!queued && !pending_.count(serial)) {
+            pending_.insert(serial);
+            queue_.push_back({serial, dest});
+            q_cv_.notify_one();
+        }
+    }
+    return dest;
 }

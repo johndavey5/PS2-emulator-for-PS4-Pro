@@ -12,6 +12,7 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing)
 file(GLOB_RECURSE CORE_SRC src/common/*.cpp src/core/*.cpp src/library/*.cpp src/ui/*.cpp)
 add_library(ps2core STATIC ${CORE_SRC})
 target_include_directories(ps2core PUBLIC src third_party)
+target_compile_definitions(ps2core PRIVATE PS2EMU_FONT_DIR="${CMAKE_SOURCE_DIR}/third_party/fonts")
 find_package(Threads REQUIRED)
 target_link_libraries(ps2core PUBLIC Threads::Threads)
 

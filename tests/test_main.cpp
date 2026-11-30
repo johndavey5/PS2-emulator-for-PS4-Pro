@@ -3,6 +3,7 @@
 #include "library/bios_scanner.h"
 #include "library/fs_util.h"
 #include "library/file_copier.h"
+#include "library/disc_drive.h"
 #include "ui/scaler.h"
 #include <chrono>
 #include <cstdlib>
@@ -556,6 +557,66 @@ static void test_vu_jit_fuzz() {
     CHECK_EQ(mismatches, 0);
 }
 
+// Builds a minimal ISO9660 image whose SYSTEM.CNF holds 'cnf', padded to 'sectors'.
+static void make_test_iso(const std::string& path, const std::string& cnf, u32 sectors) {
+    std::vector<u8> img((size_t)sectors * 2048, 0);
+    auto put32 = [&](size_t o, u32 v) { for (int i = 0; i < 4; i++) { img[o + i] = (u8)(v >> (i * 8)); img[o + 7 - i] = (u8)(v >> (i * 8)); } };
+    auto dir_rec = [&](size_t o, u32 lba, u32 size, bool dir, const std::string& name) {
+        u8 len = (u8)(33 + name.size() + ((name.size() & 1) ? 0 : 1));
+        img[o] = len;
+        put32(o + 2, lba);
+        put32(o + 10, size);
+        img[o + 25] = dir ? 2 : 0;
+        img[o + 32] = (u8)name.size();
+        std::memcpy(&img[o + 33], name.data(), name.size());
+        return (size_t)len;
+    };
+    size_t pvd = 16 * 2048;
+    img[pvd] = 1; std::memcpy(&img[pvd + 1], "CD001", 5); img[pvd + 6] = 1;
+    std::memcpy(&img[pvd + 40], "TESTDISC", 8);
+    put32(pvd + 80, sectors);
+    dir_rec(pvd + 156, 20, 2048, true, std::string(1, '\0'));
+    img[17 * 2048] = 255; std::memcpy(&img[17 * 2048 + 1], "CD001", 5);
+    size_t root = 20 * 2048, o = root;
+    o += dir_rec(o, 20, 2048, true, std::string(1, '\0'));
+    o += dir_rec(o, 20, 2048, true, std::string(1, '\1'));
+    dir_rec(o, 21, (u32)cnf.size(), false, "SYSTEM.CNF;1");
+    std::memcpy(&img[21 * 2048], cnf.data(), cnf.size());
+    for (u32 sct = 22; sct < sectors; sct++) img[(size_t)sct * 2048] = (u8)sct;  // recognizable payload
+    fs::write_file(path, img.data(), img.size());
+}
+
+static void test_disc_ripping() {
+    std::printf("Disc drive: detect PS2 disc and rip it\n");
+    std::string dir = "/tmp/ps2emu_disc_test";
+    (void)!std::system(("rm -rf " + dir).c_str());
+    fs::make_dirs(dir + "/isos");
+    std::string drive = dir + "/drive.img", ps1 = dir + "/ps1.img";
+    make_test_iso(drive, "BOOT2 = cdrom0:\\SLUS_203.12;1\r\nVER = 1.00\r\n", 3000);
+    make_test_iso(ps1, "BOOT = cdrom:\\SLUS_005.94;1\r\n", 100);
+
+    DriveInfo d = probe_drive(drive);
+    CHECK_EQ(d.disc, true);
+    CHECK_EQ(d.ps2, true);
+    CHECK_EQ(d.serial == "SLUS-20312", true);
+    CHECK_EQ(d.sectors, 3000u);
+    CHECK_EQ(probe_drive(ps1).ps2, false);           // PS1 disc: not offered
+    CHECK_EQ(probe_drive(dir + "/missing").disc, false);
+    CHECK_EQ(iso_name_for("Final Fantasy X: Disc/1?", "SLUS-20312") == "Final Fantasy X  Disc 1 [SLUS-20312].iso", true);
+
+    DiscRipper rip;
+    std::string err, msg, dest = dir + "/isos/" + iso_name_for("Final Fantasy X", d.serial);
+    CHECK_EQ(rip.start(d, dest, err), true);
+    bool ok = false;
+    for (int i = 0; i < 500 && !rip.take_finished(msg, ok); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK_EQ(ok, true);
+    std::vector<u8> a, b;
+    CHECK_EQ(fs::read_file(drive, a) && fs::read_file(dest, b) && a == b, true);  // byte-identical image
+    CHECK_EQ(fs::exists(dest + ".part"), false);
+    CHECK_EQ(rip.start(d, dest, err), false);         // already in the library
+    (void)!std::system(("rm -rf " + dir).c_str());
+}
+
 static void test_frame_scaler() {
     std::printf("Frame scaler vs floating-point bilinear\n");
     const int sw = 64, sh = 48, dw = 150, dh = 113;
@@ -655,6 +716,7 @@ int main(int argc, char** argv) {
     test_vu_jit_fuzz();
     test_file_copier();
     test_frame_scaler();
+    test_disc_ripping();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed ? 1 : 0;
 }

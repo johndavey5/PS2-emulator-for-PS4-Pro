@@ -29,6 +29,21 @@ std::unique_ptr<DiscImage> DiscImage::open(const std::string& path) {
     return d;
 }
 
+std::unique_ptr<DiscImage> DiscImage::open_device(const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return nullptr;
+    std::unique_ptr<DiscImage> d(new DiscImage());
+    d->f_ = f;
+    d->path_ = path;
+    d->sector_size_ = 2048;
+    d->data_offset_ = 0;
+    u8 pvd[2048];
+    if (fseeko(f, 16 * 2048, SEEK_SET) != 0 || std::fread(pvd, 1, 2048, f) != 2048) return nullptr;
+    if (pvd[0] != 1 || std::memcmp(pvd + 1, "CD001", 5) != 0) return nullptr;
+    d->sectors_ = pvd[80] | (pvd[81] << 8) | (pvd[82] << 16) | ((u32)pvd[83] << 24);  // volume space size
+    return d;
+}
+
 DiscImage::~DiscImage() {
     if (f_) std::fclose(f_);
 }

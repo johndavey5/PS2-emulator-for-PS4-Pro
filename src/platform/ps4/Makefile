@@ -23,7 +23,7 @@ vpath %.cpp $(sort $(dir $(SRCS)))
 
 CXXFLAGS    := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -std=gnu++17 -march=btver2 \
                -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include -isystem $(TOOLCHAIN)/include/c++/v1 \
-               -I$(ROOT)/src -I$(ROOT)/third_party -D__PS4__ -Wno-unused-command-line-argument -c
+               -I$(ROOT)/src -I$(ROOT)/third_party -D__PS4__ -DPS2EMU_FONT_DIR='"$(abspath $(ROOT)/third_party/fonts)"' -Wno-unused-command-line-argument -c
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 
 UNAME_S     := $(shell uname -s)

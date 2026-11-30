@@ -61,6 +61,8 @@ static bool save_screenshot(const Canvas& c, const char* path) {
 int main(int argc, char** argv) {
     std::string root = "ps2emu_data";
     std::vector<std::string> browse;  // --browse DIR (repeatable): folders offered by the file manager
+    std::vector<std::string> drives;  // --drive DEV (repeatable): optical drives to watch
+    int cw = 1280, ch = 720;          // --size WxH: UI resolution
     const char* screenshot = nullptr;
     int screenshot_frames = 30;
     std::vector<u32> scripted;  // buttons to press in screenshot mode, one per frame
@@ -68,29 +70,34 @@ int main(int argc, char** argv) {
         std::string a = argv[i];
         if (a == "--screenshot" && i + 1 < argc) screenshot = argv[++i];
         else if (a == "--browse" && i + 1 < argc) browse.push_back(argv[++i]);
+        else if (a == "--drive" && i + 1 < argc) drives.push_back(argv[++i]);
+        else if (a == "--size" && i + 1 < argc) std::sscanf(argv[++i], "%dx%d", &cw, &ch);
         else if (a == "--frames" && i + 1 < argc) screenshot_frames = std::atoi(argv[++i]);
         else if (a == "--press" && i + 1 < argc) {
             std::string k = argv[++i];
             u32 b = k == "cross" ? (u32)BTN_CROSS : k == "square" ? (u32)BTN_SQUARE : k == "right" ? (u32)BTN_RIGHT
                   : k == "down" ? (u32)BTN_DOWN : k == "menu" ? (u32)BTN_MENU : k == "r1" ? (u32)BTN_R1
-                  : k == "triangle" ? (u32)BTN_TRIANGLE : k == "circle" ? (u32)BTN_CIRCLE : 0u;
+                  : k == "triangle" ? (u32)BTN_TRIANGLE : k == "circle" ? (u32)BTN_CIRCLE : k == "l1" ? (u32)BTN_L1
+                  : k == "left" ? (u32)BTN_LEFT : k == "up" ? (u32)BTN_UP : 0u;
             scripted.push_back(b);
             scripted.push_back(0);
         } else root = a;
     }
 
-    Canvas canvas(1280, 720);
+    Canvas canvas(cw, ch);
+    if (drives.empty()) drives = {"/dev/sr0", "/dev/sr1", "/dev/cdrom"};
     if (browse.empty()) {
         const char* home = std::getenv("HOME");
         browse = {home ? home : "/", "/media", "/mnt"};
     }
-    App app(root, {}, browse);
+    App app(root, {}, browse, drives);
 
     if (screenshot) {
         // Headless: run some frames (letting cover downloads finish) and save the canvas.
         for (int f = 0; f < screenshot_frames; f++) {
             InputState in;
             if ((size_t)f < scripted.size()) in.buttons = scripted[f];
+            if (std::getenv("PS2EMU_WAIT_MS") && f == (int)scripted.size()) std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(std::getenv("PS2EMU_WAIT_MS"))));
             app.frame(in, canvas);
             std::this_thread::sleep_for(std::chrono::milliseconds(33));
         }
