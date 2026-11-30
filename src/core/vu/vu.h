@@ -47,7 +47,27 @@ public:
 
     const int index;
 
+    // Recompiler (VU1)
+    bool enable_jit(bool on);
+    bool jit_enabled() const { return jit_ != nullptr; }
+    // Must be called when micro memory changes (VIF MPG, EE writes) so stale code is dropped.
+    void code_written(u32 byte_addr, u32 bytes);
+    ~VU();
+    static bool upper_sets_flags(u32 op);
+    static bool upper_is_clip(u32 op);
+    // Scratch used by generated code
+    u128 jit_tmp;
+    u32 jit_os = 0, jit_mxcsr_save = 0, jit_mxcsr = 0;
+
 private:
+    friend class VuJit;
+    friend struct VuJitAccess;
+    int run_impl(int cycles);
+    int interp_run(int cycles);
+    int jit_run(int cycles);
+    bool in_interp_sequence() const { return ebit_delay_ != 0 || delay_ != 0 || branch_pending_; }
+    void execute_macro_impl(u32 op);
+    void exec_pair(u32 upper, u32 lower);
     void exec_upper(u32 op);
     void exec_lower(u32 op);
     bool exec_lower_special(u32 op, bool macro);  // shared by micro mode and COP2
@@ -65,6 +85,7 @@ private:
     bool branch_pending_ = false;
     u32 branch_target_ = 0;
     int delay_ = 0;
+    class VuJit* jit_ = nullptr;
 };
 
 // Name used by the EE CPU for its COP2 coprocessor.

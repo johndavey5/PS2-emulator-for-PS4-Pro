@@ -73,7 +73,7 @@ public:
     u8* phys_ptr(u32 paddr);
     static u32 virt_to_phys(u32 vaddr);
     // Maps host memory at a physical address in all segments (kuseg/kseg0/kseg1).
-    void map_phys(u32 paddr, u32 size, u8* host);
+    void map_phys(u32 paddr, u32 size, u8* host, bool writable = true);
     void map(u32 vstart, u32 size, u8* host, bool writable);
 
 private:

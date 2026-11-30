@@ -10,15 +10,15 @@ It opens a console-style **game library**. Put your PS2 BIOS dump and your PS2 g
 folders, and the app detects them on launch, names each game and **downloads its cover art
 automatically**. Pick a game with ✕ to boot it.
 
-> **Status: early development (v0.04).** The library browser, the BIOS/ISO detection and the
+> **Status: early development (v0.05).** The library browser, the BIOS/ISO detection and the
 > cover art work. The emulator core has every major PS2 component implemented and unit-tested,
 > and the main CPU now has an x86-64 JIT recompiler, but it has **not yet booted a commercial
 > game**. See [Roadmap](#roadmap).
 
 ## Download
 
-**PS4 package:** [`release/PS2EMU-v0.04.pkg`](release/PS2EMU-v0.04.pkg)
-(SHA-256 in [`release/PS2EMU-v0.04.pkg.sha256`](release/PS2EMU-v0.04.pkg.sha256)). Installation
+**PS4 package:** [`release/PS2EMU-v0.05.pkg`](release/PS2EMU-v0.05.pkg)
+(SHA-256 in [`release/PS2EMU-v0.05.pkg.sha256`](release/PS2EMU-v0.05.pkg.sha256)). Installation
 steps are [below](#installing-on-ps4--ps4-pro).
 
 ## Screenshots
@@ -68,6 +68,12 @@ community `xlenore/ps2-covers` collection.)*
 - Only **PS2 game ISOs** (`.iso` with a PS2 `SYSTEM.CNF`/`BOOT2`) are listed. PS1 discs and other
   files are skipped.
 - Fast boot (skips the BIOS menu and starts the game directly).
+- **VU1 recompiler (SSE)**: vector-unit micro-programs, where games do their 3D geometry, are
+  compiled to SSE code with the VU's quirks emulated: truncating rounding, no Inf/NaN, exact
+  MAC/status/clip flags, and paired upper/lower instruction semantics. A vertex-transform loop
+  runs **6.2× faster** than the interpreter (about 210 million instruction pairs/s on a desktop
+  CPU, against VU1's ~150 MHz). It is verified against the interpreter on 400 random
+  micro-programs, comparing every register, flag and memory word.
 - **x86-64 JIT recompilers** for both CPUs (Emotion Engine and IOP). On a desktop CPU the whole
   system now runs a CPU-heavy test workload at **~250% of real PS2 speed**, up from 55% with
   the interpreters. That's headroom for the PS4 Pro's slower Jaguar cores.
@@ -93,7 +99,7 @@ or a USB drive. You must dump the BIOS from your own PS2. It is not included.
 ## Installing on PS4 / PS4 Pro
 
 1. You need a jailbroken console with a homebrew enabler (e.g. GoldHEN).
-2. Copy [`release/PS2EMU-v0.04.pkg`](release/PS2EMU-v0.04.pkg) to a USB drive (or your PKG sender) and
+2. Copy [`release/PS2EMU-v0.05.pkg`](release/PS2EMU-v0.05.pkg) to a USB drive (or your PKG sender) and
    install it with GoldHEN's Package Installer / Debug Settings → Package Installer.
 3. Launch **PS2EMU**, then get your BIOS and games in, either way:
    - **Easiest: USB.** Put your PS2 ISOs and BIOS dump on a USB drive (any folder), plug it
@@ -157,7 +163,7 @@ src/
   core/            emulation (platform independent)
     ee/            Emotion Engine: R5900 interpreter + x86-64 JIT, 128-bit MMI, COP0, PS2 FPU
     jit/           x86-64 code emitter, executable memory (PS4 JIT shared memory)
-    vu/            Vector Units VU0/VU1 (macro + micro mode)
+    vu/            Vector Units VU0/VU1 (macro + micro mode), VU1 SSE recompiler
     gs/            Graphics Synthesizer: swizzled VRAM, transfers, CLUT, software rasterizer
     iop/           I/O processor: R3000A interpreter + x86-64 JIT, DMA, timers, CDVD, SIO2 + DualShock 2
     gif, vif, dmac, sif, timers, intc, memory, system (scheduler)
@@ -174,7 +180,7 @@ What's needed to actually run games at full speed on PS4 Pro, roughly in order:
 
 1. **BIOS boot bring-up** – boot a real BIOS dump to the browser and fix what breaks (CDVD, SIF
    RPC, IOP module loading). This needs testing against a real BIOS.
-2. **Recompiler, part 2**: the EE JIT (v0.02) and IOP JIT (v0.04) are done. Next are native
+2. **Recompiler, part 2**: the EE JIT (v0.02) and IOP JIT (v0.05) are done. Next are native
    FPU/MMI translation, block linking, and a VU1 recompiler. Then testing on PS4 hardware (the
    JIT memory API is resolved at runtime and is untested on a console).
 3. **GPU renderer** for the GS (GNM/Vulkan-style on PS4) instead of the software rasterizer,

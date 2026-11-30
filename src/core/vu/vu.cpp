@@ -1,7 +1,9 @@
 #include "vu.h"
 #include "common/log.h"
+#include "vu_jit.h"
 #include <cmath>
 #include <cfloat>
+#include <cfenv>
 
 static FORCE_INLINE float vin(u32 b) {
     u32 e = b & 0x7F800000;
@@ -62,12 +64,49 @@ void VU::store_result(int dest, int fd, const float* r, bool to_acc) {
         if (to_acc || fd != 0) out.w[i] = b;
     }
     mac = m;
-    u32 st = status & 0xFF0;  // keep sticky + I/D
-    if (m & 0x000F) st |= 0x41;
-    if (m & 0x00F0) st |= 0x82;
-    if (m & 0x0F00) st |= 0x104;
-    if (m & 0xF000) st |= 0x208;
-    status = st;
+    u32 low = 0;
+    if (m & 0x000F) low |= 1;
+    if (m & 0x00F0) low |= 2;
+    if (m & 0x0F00) low |= 4;
+    if (m & 0xF000) low |= 8;
+    status = (status & ~0xFu) | low | (low << 6);  // Z S U O + sticky; D/I untouched
+}
+
+bool VU::upper_sets_flags(u32 op) {
+    u32 funct = op & 63;
+    if (funct < 0x3C) {
+        if (funct >= 0x10 && funct <= 0x17) return false;  // MAXbc / MINIbc
+        return !(funct == 0x1D || funct == 0x1F || funct == 0x2B || funct == 0x2F);
+    }
+    u32 sp = (op & 3) | ((op >> 4) & 0x7C);
+    if (sp < 0x10 || (sp >= 0x18 && sp <= 0x1C) || sp == 0x1E) return true;
+    return sp >= 0x20 && sp <= 0x2E && sp != 0x2B;
+}
+
+bool VU::upper_is_clip(u32 op) { return (op & 63) >= 0x3C && ((op & 3) | ((op >> 4) & 0x7C)) == 0x1F; }
+
+// Executes a non-branch instruction pair with the hardware's parallel semantics:
+// each half reads registers as they were before the pair; the upper result wins a
+// register conflict; flags written by the upper op (MAC, Z/S/U/O, clip) apply after the lower op.
+void VU::exec_pair(u32 upper, u32 lower) {
+    int udst = upper_dest_reg(upper);
+    u128 old = vf[udst];
+    u32 om = mac, os = status, oc = clip;
+    exec_upper(upper);
+    u128 res = vf[udst];
+    u32 nm = mac, ns = status, nc = clip;
+    vf[udst] = old;
+    mac = om; status = os; clip = oc;
+    exec_lower(lower);
+    if (udst) {  // the upper result wins in the lanes it writes
+        int mask = (upper >> 21) & 15;
+        for (int i = 0; i < 4; i++) if (mask & (8 >> i)) vf[udst].w[i] = res.w[i];
+    }
+    if (upper_sets_flags(upper)) {
+        mac = nm;
+        status = (status & ~0xFu) | (ns & 0xF) | ((ns & 0xF) << 6);
+    }
+    if (upper_is_clip(upper)) clip = nc;
 }
 
 // Upper (FMAC) instruction, shared by micro mode and COP2 macro mode.
@@ -455,6 +494,32 @@ void VU::start(u32 addr) {
 }
 
 int VU::run(int cycles) {
+    int saved_round = std::fegetround();
+    std::fesetround(FE_TOWARDZERO);  // the VUs truncate
+    int n = run_impl(cycles);
+    std::fesetround(saved_round);
+    return n;
+}
+
+int VU::run_impl(int cycles) { return jit_ ? jit_run(cycles) : interp_run(cycles); }
+
+int VU::jit_run(int cycles) { return jit_->run(cycles); }
+
+VU::~VU() { delete jit_; }
+
+bool VU::enable_jit(bool on) {
+    if (!on) { delete jit_; jit_ = nullptr; return true; }
+    if (jit_) return true;
+    jit_ = new VuJit(*this);
+    if (!jit_->ok()) { delete jit_; jit_ = nullptr; return false; }
+    return true;
+}
+
+void VU::code_written(u32 byte_addr, u32 bytes) {
+    if (jit_) jit_->mark_dirty(byte_addr & (code_size_ - 1), bytes);
+}
+
+int VU::interp_run(int cycles) {
     int n = 0;
     while (running_ && n < cycles) {
         u32 lower, upper;
@@ -466,22 +531,7 @@ int VU::run(int cycles) {
             exec_upper(upper);
             I = lower;
         } else {
-            // Upper and lower run in parallel: each must see the other's inputs as
-            // they were before the pair. Run upper, stash its result + flags, run
-            // lower against the old state, then commit the upper result (upper wins).
-            int udst = upper_dest_reg(upper);
-            u128 old = vf[udst];
-            u32 om = mac, os = status, oc = clip;
-            exec_upper(upper);
-            u128 res = vf[udst];
-            u32 nm = mac, ns = status, nc = clip;
-            vf[udst] = old;
-            mac = om; status = os; clip = oc;
-            exec_lower(lower);
-            if (udst) vf[udst] = res;
-            mac = nm;
-            status = (ns & ~0x30u) | (status & 0x30);  // DIV/SQRT flags come from lower
-            clip = nc;
+            exec_pair(upper, lower);
         }
         vf[0] = vf0_value();
         vi[0] = 0;
@@ -501,6 +551,13 @@ int VU::run(int cycles) {
 }
 
 void VU::execute_macro(u32 op) {
+    int saved_round = std::fegetround();
+    std::fesetround(FE_TOWARDZERO);
+    execute_macro_impl(op);
+    std::fesetround(saved_round);
+}
+
+void VU::execute_macro_impl(u32 op) {
     // COP2 with CO bit: same encoding as an upper instruction, or a lower special.
     u32 funct = op & 63;
     if ((funct >= 0x30 && funct < 0x3C) || (funct >= 0x3C && ((op & 3) | ((op >> 4) & 0x7C)) >= 0x30)) {

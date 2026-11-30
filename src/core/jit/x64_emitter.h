@@ -96,6 +96,44 @@ public:
     void movzx8(Reg dst, Reg src) { rex(false, dst, 0, src, src >= RSP); b(0x0F); b(0xB6); b((u8)(0xC0 | ((dst & 7) << 3) | (src & 7))); }
     void cmov64(Cond c, Reg dst, Reg src) { rex(true, dst, 0, src); b(0x0F); b((u8)(0x40 | c)); b((u8)(0xC0 | ((dst & 7) << 3) | (src & 7))); }
 
+    // 16-bit memory ops
+    void movzx16_load(Reg dst, Reg base, s32 disp) { rex(false, dst, 0, base); b(0x0F); b(0xB7); mem(dst, base, disp); }
+    void mov16_store(Reg base, s32 disp, Reg src) { b(0x66); rex(false, src, 0, base); b(0x89); mem(src, base, disp); }
+    void load_bi16(Reg dst, Reg base, Reg index) { rex(false, dst, index, base); b(0x0F); b(0xB7); mem_bi(dst, base, index); }
+
+    // SSE (xmm0-xmm7 only)
+    void sse_rm(u8 prefix, u8 op, int x, Reg base, s32 disp) { if (prefix) b(prefix); rex(false, 0, 0, base); b(0x0F); b(op); mem(x, base, disp); }
+    void sse_rr(u8 prefix, u8 op, int dst, int src) { if (prefix) b(prefix); b(0x0F); b(op); b((u8)(0xC0 | (dst << 3) | src)); }
+    void movups_load(int x, Reg base, s32 disp) { sse_rm(0, 0x10, x, base, disp); }
+    void movups_store(Reg base, s32 disp, int x) { sse_rm(0, 0x11, x, base, disp); }
+    void movups_load_bi(int x, Reg base, Reg index) { rex(false, 0, index, base); b(0x0F); b(0x10); mem_bi(x, base, index); }
+    void movups_store_bi(Reg base, Reg index, int x) { rex(false, 0, index, base); b(0x0F); b(0x11); mem_bi(x, base, index); }
+    void movss_load(int x, Reg base, s32 disp) { sse_rm(0xF3, 0x10, x, base, disp); }
+    void movaps(int dst, int src) { sse_rr(0, 0x28, dst, src); }
+    void addps(int d, int s) { sse_rr(0, 0x58, d, s); }
+    void mulps(int d, int s) { sse_rr(0, 0x59, d, s); }
+    void subps(int d, int s) { sse_rr(0, 0x5C, d, s); }
+    void minps(int d, int s) { sse_rr(0, 0x5D, d, s); }
+    void maxps(int d, int s) { sse_rr(0, 0x5F, d, s); }
+    void andps(int d, int s) { sse_rr(0, 0x54, d, s); }
+    void xorps(int d, int s) { sse_rr(0, 0x57, d, s); }
+    void orps(int d, int s) { sse_rr(0, 0x56, d, s); }
+    void pcmpgtd(int d, int s) { sse_rr(0x66, 0x66, d, s); }
+    void pcmpeqd(int d, int s) { sse_rr(0x66, 0x76, d, s); }
+    void pand(int d, int s) { sse_rr(0x66, 0xDB, d, s); }
+    void pandn(int d, int s) { sse_rr(0x66, 0xDF, d, s); }
+    void movmskps(Reg dst, int x) { rex(false, dst, 0, 0); b(0x0F); b(0x50); b((u8)(0xC0 | ((dst & 7) << 3) | x)); }
+    void pminud(int d, int s) { b(0x66); b(0x0F); b(0x38); b(0x3B); b((u8)(0xC0 | (d << 3) | s)); }
+    void cvtdq2ps(int d, int s) { sse_rr(0, 0x5B, d, s); }
+    void cvttps2dq(int d, int s) { sse_rr(0xF3, 0x5B, d, s); }
+    void pxor(int d, int s) { sse_rr(0x66, 0xEF, d, s); }
+    void cmpps(int d, int s, u8 pred) { sse_rr(0, 0xC2, d, s); b(pred); }
+    void shufps(int d, int s, u8 imm) { sse_rr(0, 0xC6, d, s); b(imm); }
+    void pshufd(int d, int s, u8 imm) { sse_rr(0x66, 0x70, d, s); b(imm); }
+    void blendps(int d, int s, u8 imm) { b(0x66); b(0x0F); b(0x3A); b(0x0C); b((u8)(0xC0 | (d << 3) | s)); b(imm); }
+    void ldmxcsr(Reg base, s32 disp) { rex(false, 0, 0, base); b(0x0F); b(0xAE); mem(2, base, disp); }
+    void stmxcsr(Reg base, s32 disp) { rex(false, 0, 0, base); b(0x0F); b(0xAE); mem(3, base, disp); }
+
     // Control flow. Jumps return the offset of their rel32 field for patching.
     size_t jcc(Cond c) { b(0x0F); b((u8)(0x80 | c)); size_t at = pos_; d(0); return at; }
     size_t jmp() { b(0xE9); size_t at = pos_; d(0); return at; }

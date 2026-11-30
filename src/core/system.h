@@ -37,7 +37,8 @@ public:
     bool load_elf(const std::vector<u8>& elf, u32* entry_out = nullptr);
 
     // Enables the EE + IOP recompilers. Returns false if JIT memory isn't available.
-    bool enable_jit(bool on) { bool a = ee_.enable_jit(on); bool b = iop_->cpu().enable_jit(iop_.get(), on); return a && b; }
+    bool enable_jit(bool on) { bool a = ee_.enable_jit(on); bool b = iop_->cpu().enable_jit(iop_.get(), on); bool c = vu1_.enable_jit(on); return a && b && c; }
+    VU& vu1() { return vu1_; }
     void run_frame();          // emulates one video frame
     void run_cycles(u64 ee_cycles);
 
@@ -64,6 +65,7 @@ private:
     void scanline_events(int line);
     void run_vu(VU& vu);
     void install_fast_boot();
+    void vu1_code_write(u32 paddr, const void* data, int size);
 
     EEBus bus_;
     Intc intc_;

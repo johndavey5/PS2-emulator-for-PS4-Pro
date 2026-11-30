@@ -37,7 +37,10 @@ void Vif::process_word(u32 w) {
         case 0x31: col_[sub_index_++] = w; break;
         case 0x4A: {  // MPG
             u32 byte = (mpg_addr_ * 4) & (vu_.code_size() - 1);
-            std::memcpy(vu_.code() + byte, &w, 4);
+            if (std::memcmp(vu_.code() + byte, &w, 4) != 0) {
+                std::memcpy(vu_.code() + byte, &w, 4);
+                vu_.code_written(byte, 4);
+            }
             mpg_addr_++;
             break;
         }

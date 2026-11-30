@@ -21,7 +21,7 @@ System::System()
     // VU memory is mapped straight into the EE address space.
     bus_.map_phys(0x11000000, vu0_.code_size(), vu0_.code());
     bus_.map_phys(0x11004000, vu0_.data_size(), vu0_.data());
-    bus_.map_phys(0x11008000, vu1_.code_size(), vu1_.code());
+    bus_.map_phys(0x11008000, vu1_.code_size(), vu1_.code(), false);  // writes via ee_write (JIT invalidation)
     bus_.map_phys(0x1100C000, vu1_.data_size(), vu1_.data());
     ee_.attach_vu0(&vu0_);
     ee_.cpcond0 = [this] { return dmac_.cpcond0(); };
@@ -178,7 +178,15 @@ u128 System::ee_read128(u32 p) {
     return v;
 }
 
+void System::vu1_code_write(u32 p, const void* data, int size) {
+    u32 off = (p - 0x11008000) & (vu1_.code_size() - 1);
+    if (std::memcmp(vu1_.code() + off, data, size) == 0) return;
+    std::memcpy(vu1_.code() + off, data, size);
+    vu1_.code_written(off, size);
+}
+
 void System::ee_write(u32 p, u32 v, int size) {
+    if (p >= 0x11008000 && p < 0x1100C000) { vu1_code_write(p, &v, size); return; }
     if (p >= 0x10000000 && p < 0x10002000) { timers_.write(p, v); return; }
     if (p >= 0x10003000 && p < 0x10003800) { gif_.write(p, v); return; }
     if (p >= 0x10003800 && p < 0x10003C00) { vif0_.write_reg(p, v); return; }
@@ -201,12 +209,14 @@ void System::ee_write(u32 p, u32 v, int size) {
 }
 
 void System::ee_write64(u32 p, u64 v) {
+    if (p >= 0x11008000 && p < 0x1100C000) { vu1_code_write(p, &v, 8); return; }
     if (p >= 0x12000000 && p < 0x12002000) { gs_.write_priv(p, v); update_interrupts(); return; }
     ee_write(p, (u32)v, 4);
     ee_write(p + 4, (u32)(v >> 32), 4);
 }
 
 void System::ee_write128(u32 p, const u128& v) {
+    if (p >= 0x11008000 && p < 0x1100C000) { vu1_code_write(p, &v, 16); return; }
     switch (p & 0xFFFFF000) {
         case 0x10004000: vif0_.write_fifo(v); return;
         case 0x10005000: vif1_.write_fifo(v); return;

@@ -44,8 +44,8 @@ void EEBus::build_page_tables() {
         map(base, kIopRamSize, iop_ram_.get(), true);
 }
 
-void EEBus::map_phys(u32 paddr, u32 size, u8* host) {
-    for (u32 base : {0x00000000u, 0x80000000u, 0xA0000000u}) map(base + paddr, size, host, true);
+void EEBus::map_phys(u32 paddr, u32 size, u8* host, bool writable) {
+    for (u32 base : {0x00000000u, 0x80000000u, 0xA0000000u}) map(base + paddr, size, host, writable);
 }
 
 u32 EEBus::virt_to_phys(u32 vaddr) {

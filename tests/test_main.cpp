@@ -390,6 +390,107 @@ static void test_bios_scanner() {
     std::remove(path.c_str());
 }
 
+static void test_vu_jit_fuzz() {
+    std::printf("VU1 JIT vs interpreter (random micro-programs)\n");
+    u32 seed = 4242;
+    auto rnd = [&]() { seed = seed * 1103515245u + 12345u; return (seed >> 8) & 0xFFFFFF; };
+    auto upper_sp = [](u32 dest, u32 ft, u32 fs, u32 sp) { return (dest << 21) | (ft << 16) | (fs << 11) | ((sp >> 2) << 6) | 0x3C | (sp & 3); };
+    auto lower_sp = [](u32 dest, u32 ft, u32 fs, u32 sp) { return (0x40u << 25) | (dest << 21) | (ft << 16) | (fs << 11) | ((sp >> 2) << 6) | 0x3C | (sp & 3); };
+    const u32 kNop = 0x000002FF, kLNop = 0x8000033C;
+    int mismatches = 0;
+    for (int prog = 0; prog < 400 && mismatches < 3; prog++) {
+        std::vector<u32> code;  // pairs: lower, upper
+        int len = 40 + rnd() % 80;
+        for (int i = 0; i < len; i++) {
+            u32 dest = 1 + rnd() % 15, ft = rnd() % 32, fs = rnd() % 32, fd = 1 + rnd() % 31;
+            u32 up, lo;
+            u32 k = rnd() % 10;
+            if (k < 5) {
+                static const u32 f[] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x06, 0x08, 0x09, 0x0C, 0x0E, 0x10, 0x13, 0x14,
+                                        0x17, 0x18, 0x1A, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25,
+                                        0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F};
+                up = (dest << 21) | (ft << 16) | (fs << 11) | (fd << 6) | f[rnd() % (sizeof(f) / 4)];
+            } else if (k < 9) {
+                static const u32 sp[] = {0x00, 0x02, 0x05, 0x09, 0x0C, 0x10, 0x11, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
+                                         0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x23, 0x25, 0x28, 0x29, 0x2A, 0x2C, 0x2D,
+                                         0x2E, 0x2F};
+                u32 sel = sp[rnd() % (sizeof(sp) / 4)];
+                up = upper_sp(dest, sel >= 0x10 && sel <= 0x1D && sel != 0x18 && sel != 0x1B && sel != 0x1C ? 1 + rnd() % 31 : ft, fs, sel);
+            } else {
+                up = kNop;
+            }
+            u32 kl = rnd() % 16, is = rnd() % 16, it = 1 + rnd() % 15;
+            if (kl < 2) lo = (0x00u << 25) | (dest << 21) | ((1 + rnd() % 31) << 16) | (is << 11) | (rnd() % 64);
+            else if (kl < 4) lo = (0x01u << 25) | (dest << 21) | (it << 16) | (fs << 11) | (rnd() % 64);
+            else if (kl < 6) lo = ((rnd() & 1 ? 0x08u : 0x09u) << 25) | (it << 16) | (is << 11) | (rnd() % 0x800);
+            else if (kl < 8) {
+                static const u32 fn[] = {0x30, 0x31, 0x32, 0x34, 0x35};
+                lo = (0x40u << 25) | (it << 16) | (is << 11) | ((rnd() % 16) << 6) | fn[rnd() % 5];
+            } else if (kl < 12) {
+                static const u32 sp[] = {0x30, 0x31, 0x34, 0x35, 0x38, 0x39, 0x3A, 0x3C, 0x3D};
+                u32 sel = sp[rnd() % 9];
+                u32 f1 = rnd() % 32, f2 = (sel == 0x3C) ? (1 + rnd() % 15) : (1 + rnd() % 31);
+                if (sel == 0x35) f2 = 1 + rnd() % 15;
+                if (sel == 0x38 || sel == 0x39 || sel == 0x3A) dest = (rnd() % 16);  // fsf/ftf fields
+                lo = lower_sp(dest, f2, (sel == 0x34) ? (rnd() % 16) : f1, sel);
+            } else if (kl < 13) {
+                lo = ((rnd() & 1 ? 0x1Au : 0x16u) << 25) | (it << 16) | (is << 11) | (rnd() % 0x800);  // FMAND / FSAND
+            } else if (kl < 14) {
+                lo = (0x11u << 25) | (rnd() & 0xFFFFFF);  // FCSET
+            } else if (kl < 15 && i < len - 12) {  // forward integer branch + delay pair
+                static const u32 b[] = {0x28, 0x29, 0x2C, 0x2D, 0x2E, 0x2F, 0x20};
+                lo = (b[rnd() % 7] << 25) | (it << 16) | (is << 11) | (1 + rnd() % 6);
+                code.push_back(lo); code.push_back(up);
+                i++;
+                lo = kLNop;
+                up = (0xFu << 21) | (2u << 16) | (3u << 11) | ((1 + rnd() % 31) << 6) | 0x28;
+            } else {
+                lo = (rnd() & 1) ? kLNop : 0x3F800000u + (rnd() & 0xFFFF);  // I-bit immediate
+                if (lo != kLNop) up |= 0x80000000u;
+            }
+            code.push_back(lo);
+            code.push_back(up);
+        }
+        code.push_back(kLNop); code.push_back(kNop | 0x40000000u);  // E bit
+        code.push_back(kLNop); code.push_back(kNop);
+
+        struct State { std::vector<u32> w; };
+        auto run = [&](bool jit, std::vector<u32>& out) {
+            auto vu = std::make_unique<VU>(1);
+            if (jit) vu->enable_jit(true);
+            std::memcpy(vu->code(), code.data(), code.size() * 4);
+            u32 s2 = prog * 2654435761u;
+            auto rf = [&]() { s2 = s2 * 1103515245u + 12345u; float f = (float)((s2 >> 8) % 20000) / 100.0f - 100.0f; return f; };
+            for (int r = 1; r < 32; r++) for (int c = 0; c < 4; c++) { float f = rf(); std::memcpy(&vu->vf[r].w[c], &f, 4); }
+            for (int c = 0; c < 4; c++) { float f = rf(); std::memcpy(&vu->acc.w[c], &f, 4); }
+            for (int r = 1; r < 16; r++) { s2 = s2 * 1103515245u + 12345u; vu->vi[r] = (u16)((s2 >> 10) % 64); }
+            for (u32 a = 0; a < vu->data_size(); a += 4) { float f = rf(); std::memcpy(vu->data() + a, &f, 4); }
+            vu->I = 0x40000000;
+            vu->start(0);
+            vu->run(100000);
+            out.clear();
+            for (int r = 0; r < 32; r++) for (int c = 0; c < 4; c++) out.push_back(vu->vf[r].w[c]);
+            for (int r = 0; r < 16; r++) out.push_back(vu->vi[r]);
+            for (int c = 0; c < 4; c++) out.push_back(vu->acc.w[c]);
+            u32 q; std::memcpy(&q, &vu->Q, 4);
+            out.push_back(q); out.push_back(vu->I); out.push_back(vu->mac); out.push_back(vu->status); out.push_back(vu->clip);
+            out.push_back(vu->running() ? 1 : 0);
+            for (u32 a = 0; a < vu->data_size(); a += 4) { u32 w; std::memcpy(&w, vu->data() + a, 4); out.push_back(w); }
+        };
+        std::vector<u32> a, b;
+        run(false, a);
+        run(true, b);
+        if (a != b) {
+            mismatches++;
+            std::printf("  program %d mismatch\n", prog);
+            int shown = 0;
+            for (size_t k = 0; k < a.size() && shown < 8; k++)
+                if (a[k] != b[k]) { std::printf("    slot %zu: interp %08x jit %08x\n", k, a[k], b[k]); shown++; }
+        }
+    }
+    CHECK_EQ(mismatches, 0);
+}
+
 static void test_file_copier() {
     std::printf("File manager: classify + copy\n");
     std::string dir = "/tmp/ps2emu_copier_test";
@@ -457,6 +558,7 @@ int main(int argc, char** argv) {
     test_gs();
     test_bios_scanner();
     test_vu();
+    test_vu_jit_fuzz();
     test_file_copier();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed ? 1 : 0;

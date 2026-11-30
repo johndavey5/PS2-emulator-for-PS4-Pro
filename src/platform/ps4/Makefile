@@ -2,7 +2,7 @@
 #   export OO_PS4_TOOLCHAIN=/path/to/PS4Toolchain
 #   make -C src/platform/ps4            -> builds IV0000-PS2E00001_00-PS2EMULATOR00000.pkg
 TITLE       := PS2EMU
-VERSION     := 0.04
+VERSION     := 0.05
 TITLE_ID    := PS2E00001
 CONTENT_ID  := IV0000-PS2E00001_00-PS2EMULATOR00000
 
