@@ -71,10 +71,11 @@ community `xlenore/ps2-covers` collection.)*
 - **x86-64 JIT recompilers** for both CPUs (Emotion Engine and IOP). On a desktop CPU the whole
   system now runs a CPU-heavy test workload at **~250% of real PS2 speed**, up from 55% with
   the interpreters. That's headroom for the PS4 Pro's slower Jaguar cores.
-- The EE JIT detail: On the EE alone it runs **6.4× faster** than
-  the interpreter (about 1,150 PS2 MIPS on a desktop CPU, against the PS2's 295). It is checked by
-  differential testing against the interpreter on 1,000 random programs. On PS4 it uses the
-  kernel's JIT shared memory and falls back to the interpreter if that isn't available.
+  On its own, the EE JIT is **6.4× faster** than the interpreter (about 1,150 PS2 MIPS against
+  the PS2's 295). Both JITs are checked by differential testing: random programs (1,000 for the
+  EE, 600 for the IOP, including load-delay hazards) must give exactly the same registers and
+  memory as the interpreters. On PS4 they use the kernel's JIT shared memory and fall back to the
+  interpreters if that isn't available.
 
 ## Folder layout
 
@@ -173,9 +174,9 @@ What's needed to actually run games at full speed on PS4 Pro, roughly in order:
 
 1. **BIOS boot bring-up** – boot a real BIOS dump to the browser and fix what breaks (CDVD, SIF
    RPC, IOP module loading). This needs testing against a real BIOS.
-2. **Recompiler, part 2**: the EE JIT is done (v0.04). Next are native FPU/MMI translation,
-   block linking, an IOP JIT, and a VU1 recompiler. Then testing on PS4 hardware (the JIT memory
-   API is resolved at runtime and is untested on a console).
+2. **Recompiler, part 2**: the EE JIT (v0.02) and IOP JIT (v0.04) are done. Next are native
+   FPU/MMI translation, block linking, and a VU1 recompiler. Then testing on PS4 hardware (the
+   JIT memory API is resolved at runtime and is untested on a console).
 3. **GPU renderer** for the GS (GNM/Vulkan-style on PS4) instead of the software rasterizer,
    with upscaling.
 4. **SPU2 audio** (currently stubbed), **memory cards** (currently reported as absent), IPU (FMV
