@@ -39,3 +39,18 @@ if(TEST_SRC)
   target_link_libraries(ps2emu_tests PRIVATE ps2core)
   add_test(NAME ps2emu_tests COMMAND ps2emu_tests)
 endif()
+
+# MIPS test programs (needs clang + ld.lld with MIPS support)
+find_program(CLANG_EXE clang)
+find_program(LLD_EXE ld.lld)
+if(CLANG_EXE AND LLD_EXE AND TARGET ps2emu_tests)
+  add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/mips/cputest_ee.elf ${CMAKE_BINARY_DIR}/mips/cputest_iop.elf
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/mips
+    COMMAND sh ${CMAKE_SOURCE_DIR}/tests/mips/build.sh ${CMAKE_BINARY_DIR}/mips
+    DEPENDS ${CMAKE_SOURCE_DIR}/tests/mips/cputest.c ${CMAKE_SOURCE_DIR}/tests/mips/link.ld)
+  add_custom_target(mips_tests DEPENDS ${CMAKE_BINARY_DIR}/mips/cputest_ee.elf)
+  add_dependencies(ps2emu_tests mips_tests)
+  set_tests_properties(ps2emu_tests PROPERTIES ENVIRONMENT "")
+  set_property(TEST ps2emu_tests PROPERTY WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+endif()

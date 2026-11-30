@@ -90,7 +90,8 @@ void EECpu::step() {
 }
 
 void EECpu::unknown(u32 op) {
-    LOGW("ee", "unimplemented opcode %08x at %08x", op, cur_pc_);
+    static int reported = 0;
+    if (reported < 32) { reported++; LOGW("ee", "unimplemented opcode %08x at %08x", op, cur_pc_); }
     raise_exception(EXC_RI);
 }
 
