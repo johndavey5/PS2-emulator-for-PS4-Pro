@@ -17,9 +17,14 @@ automatically**. Pick a game with ✕ to boot it.
 
 ## Download
 
-**PS4 package:** [`release/PS2EMU-v0.05.pkg`](release/PS2EMU-v0.05.pkg)
-(SHA-256 in [`release/PS2EMU-v0.05.pkg.sha256`](release/PS2EMU-v0.05.pkg.sha256)). Installation
+**PS4 package:** get the latest `.pkg` from the
+[**Releases page**](https://github.com/johndavey5/PS2-emulator-for-PS4-Pro/releases/latest).
+It is also kept in [`release/`](release/) in the repo, with its SHA-256 checksum. Installation
 steps are [below](#installing-on-ps4--ps4-pro).
+
+New versions are published to Releases automatically: committing a new
+`release/PS2EMU-vX.YY.pkg` triggers the
+[release workflow](.github/workflows/release.yml).
 
 ## Screenshots
 
