@@ -3,6 +3,20 @@
 #include <vector>
 
 namespace fs {
+struct DirEntry {
+    std::string name;
+    std::string path;
+    bool is_dir = false;
+    unsigned long long size = 0;
+};
+// Directory listing: folders first, then files, each sorted case-insensitively. Hidden entries skipped.
+std::vector<DirEntry> list_dir(const std::string& dir);
+bool is_dir(const std::string& path);
+unsigned long long file_size(const std::string& path);
+// Free bytes on the file system holding 'path' (0 if unknown).
+unsigned long long free_space(const std::string& path);
+std::string parent(const std::string& path);
+std::string human_size(unsigned long long bytes);
 std::vector<std::string> list_files(const std::string& dir);  // full paths, non-recursive
 bool exists(const std::string& path);
 bool make_dirs(const std::string& path);

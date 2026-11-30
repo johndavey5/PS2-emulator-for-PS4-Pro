@@ -52,7 +52,8 @@ int main(int, char**) {
     SDL_Joystick* joy = SDL_NumJoysticks() > 0 ? SDL_JoystickOpen(0) : nullptr;
 
     Canvas canvas(1280, 720);
-    App app("/data/ps2emu", {"/mnt/usb0/ps2emu/isos", "/mnt/usb1/ps2emu/isos"});
+    App app("/data/ps2emu", {"/mnt/usb0/ps2emu/isos", "/mnt/usb1/ps2emu/isos"},
+            {"/mnt/usb0", "/mnt/usb1", "/mnt/usb2", "/mnt/usb3", "/mnt/usb4", "/mnt/usb5", "/mnt/usb6", "/mnt/usb7"});
     InputState in;
     u32 buttons = 0;
     std::vector<u32> scaled((size_t)W * H);

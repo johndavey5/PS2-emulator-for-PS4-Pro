@@ -19,7 +19,7 @@ static u32 key_to_button(SDL_Keycode k) {
         case SDLK_a: return BTN_SQUARE;
         case SDLK_s: return BTN_TRIANGLE;
         case SDLK_q: return BTN_L1;
-        case SDLK_w: return BTN_R1;
+        case SDLK_w: case SDLK_f: return BTN_R1;
         case SDLK_1: return BTN_L2;
         case SDLK_2: return BTN_R2;
         case SDLK_SPACE: return BTN_START;
@@ -60,24 +60,31 @@ static bool save_screenshot(const Canvas& c, const char* path) {
 
 int main(int argc, char** argv) {
     std::string root = "ps2emu_data";
+    std::vector<std::string> browse;  // --browse DIR (repeatable): folders offered by the file manager
     const char* screenshot = nullptr;
     int screenshot_frames = 30;
     std::vector<u32> scripted;  // buttons to press in screenshot mode, one per frame
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--screenshot" && i + 1 < argc) screenshot = argv[++i];
+        else if (a == "--browse" && i + 1 < argc) browse.push_back(argv[++i]);
         else if (a == "--frames" && i + 1 < argc) screenshot_frames = std::atoi(argv[++i]);
         else if (a == "--press" && i + 1 < argc) {
             std::string k = argv[++i];
             u32 b = k == "cross" ? (u32)BTN_CROSS : k == "square" ? (u32)BTN_SQUARE : k == "right" ? (u32)BTN_RIGHT
-                  : k == "down" ? (u32)BTN_DOWN : k == "menu" ? (u32)BTN_MENU : k == "wait" ? 0u : 0u;
+                  : k == "down" ? (u32)BTN_DOWN : k == "menu" ? (u32)BTN_MENU : k == "r1" ? (u32)BTN_R1
+                  : k == "triangle" ? (u32)BTN_TRIANGLE : k == "circle" ? (u32)BTN_CIRCLE : 0u;
             scripted.push_back(b);
             scripted.push_back(0);
         } else root = a;
     }
 
     Canvas canvas(1280, 720);
-    App app(root);
+    if (browse.empty()) {
+        const char* home = std::getenv("HOME");
+        browse = {home ? home : "/", "/media", "/mnt"};
+    }
+    App app(root, {}, browse);
 
     if (screenshot) {
         // Headless: run some frames (letting cover downloads finish) and save the canvas.

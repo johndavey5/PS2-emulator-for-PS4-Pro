@@ -10,15 +10,15 @@ It opens a console-style **game library**. Put your PS2 BIOS dump and your PS2 g
 folders, and the app detects them on launch, names each game and **downloads its cover art
 automatically**. Pick a game with ✕ to boot it.
 
-> **Status: early development (v0.02).** The library browser, the BIOS/ISO detection and the
+> **Status: early development (v0.03).** The library browser, the BIOS/ISO detection and the
 > cover art work. The emulator core has every major PS2 component implemented and unit-tested,
 > and the main CPU now has an x86-64 JIT recompiler, but it has **not yet booted a commercial
 > game**. See [Roadmap](#roadmap).
 
 ## Download
 
-**PS4 package:** [`release/PS2EMU-v0.02.pkg`](release/PS2EMU-v0.02.pkg)
-(SHA-256 in [`release/PS2EMU-v0.02.pkg.sha256`](release/PS2EMU-v0.02.pkg.sha256)). Installation
+**PS4 package:** [`release/PS2EMU-v0.03.pkg`](release/PS2EMU-v0.03.pkg)
+(SHA-256 in [`release/PS2EMU-v0.03.pkg.sha256`](release/PS2EMU-v0.03.pkg.sha256)). Installation
 steps are [below](#installing-on-ps4--ps4-pro).
 
 ## Screenshots
@@ -30,6 +30,15 @@ steps are [below](#installing-on-ps4--ps4-pro).
 **BIOS selection.** Every BIOS dump in the `bios` folder is identified by region, version and date:
 
 ![BIOS select](docs/images/bios_select.png)
+
+**Copy from USB.** The built-in file manager tags PS2 games and BIOS files on your USB drive and
+copies them to the correct folders (✕ = copy this file, △ = copy every PS2 file in the folder):
+
+![File manager](docs/images/file_manager.png)
+
+| Copying, with progress and cancel | Done: games are now in the library |
+|---|---|
+| ![Copying](docs/images/file_manager_copying.png) | ![Done](docs/images/file_manager_done.png) |
 
 **First run.** The app tells you where to copy your BIOS and games:
 
@@ -50,6 +59,10 @@ community `xlenore/ps2-covers` collection.)*
 - **Game library** with a cover-art grid. PS2 ISOs are detected automatically, and their titles
   come from the PCSX2 game database (downloaded on first run).
 - **Automatic cover art download** (from the `xlenore/ps2-covers` collection), cached on disk.
+- **Built-in file manager (copy from USB)**: press **R1** in the library to browse a USB drive.
+  PS2 game ISOs and BIOS dumps are recognized automatically and copied into the right folders
+  with one button. The copy shows a progress bar and can be cancelled, and the library updates
+  when it finishes. No FTP needed.
 - **BIOS detection**: drop any PS2 BIOS dump in the `bios` folder. The app reads its version,
   region and date. Pick one with SQUARE.
 - Only **PS2 game ISOs** (`.iso` with a PS2 `SYSTEM.CNF`/`BOOT2`) are listed. PS1 discs and other
@@ -76,10 +89,15 @@ or a USB drive. You must dump the BIOS from your own PS2. It is not included.
 ## Installing on PS4 / PS4 Pro
 
 1. You need a jailbroken console with a homebrew enabler (e.g. GoldHEN).
-2. Copy [`release/PS2EMU-v0.02.pkg`](release/PS2EMU-v0.02.pkg) to a USB drive (or your PKG sender) and
+2. Copy [`release/PS2EMU-v0.03.pkg`](release/PS2EMU-v0.03.pkg) to a USB drive (or your PKG sender) and
    install it with GoldHEN's Package Installer / Debug Settings → Package Installer.
-3. Launch **PS2EMU** once so it creates `/data/ps2emu/...`, then copy your BIOS and ISOs over.
-4. Press TRIANGLE in the library to rescan.
+3. Launch **PS2EMU**, then get your BIOS and games in, either way:
+   - **Easiest: USB.** Put your PS2 ISOs and BIOS dump on a USB drive (any folder), plug it
+     into the PS4, press **R1** in the library, open the drive and press **△** in the folder
+     to copy everything. Use **exFAT** for the USB drive, because FAT32 can't hold files over
+     4 GB and most PS2 DVD ISOs are bigger than that.
+   - **FTP:** copy the BIOS to `/data/ps2emu/bios` and ISOs to `/data/ps2emu/isos`, then press
+     △ in the library to rescan.
 
 ### Controls (DualShock 4)
 
@@ -89,6 +107,14 @@ or a USB drive. You must dump the BIOS from your own PS2. It is not included.
 | ✕ | Play |
 | □ | Choose BIOS |
 | △ | Rescan folders |
+| R1 | File manager: copy games / BIOS from USB |
+
+| File manager | |
+|---|---|
+| ✕ | Open folder / copy the selected PS2 game or BIOS |
+| △ | Copy every PS2 game and BIOS in this folder |
+| ○ | Up one folder (cancels a running copy) |
+| L1 | Back to the library |
 
 | In game | PS2 |
 |---|---|
@@ -131,7 +157,7 @@ src/
     gs/            Graphics Synthesizer: swizzled VRAM, transfers, CLUT, software rasterizer
     iop/           I/O processor: R3000A, DMA, timers, CDVD drive, SIO2 + DualShock 2
     gif, vif, dmac, sif, timers, intc, memory, system (scheduler)
-  library/         BIOS scanner, ISO9660 reader, game library, cover downloader
+  library/         BIOS scanner, ISO9660 reader, game library, cover downloader, USB file copier
   ui/              library UI / app logic, rendered to an RGBA canvas (shared by all platforms)
   platform/sdl     desktop front end
   platform/ps4     PS4 front end (OpenOrbis SDL2 port, sceHttp for HTTPS)
@@ -144,7 +170,7 @@ What's needed to actually run games at full speed on PS4 Pro, roughly in order:
 
 1. **BIOS boot bring-up** – boot a real BIOS dump to the browser and fix what breaks (CDVD, SIF
    RPC, IOP module loading). This needs testing against a real BIOS.
-2. **Recompiler, part 2**: the EE JIT is done (v0.02). Next are native FPU/MMI translation,
+2. **Recompiler, part 2**: the EE JIT is done (v0.03). Next are native FPU/MMI translation,
    block linking, an IOP JIT, and a VU1 recompiler. Then testing on PS4 hardware (the JIT memory
    API is resolved at runtime and is untested on a console).
 3. **GPU renderer** for the GS (GNM/Vulkan-style on PS4) instead of the software rasterizer,

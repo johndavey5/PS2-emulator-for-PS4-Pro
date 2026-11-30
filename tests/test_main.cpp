@@ -2,6 +2,9 @@
 #include "core/system.h"
 #include "library/bios_scanner.h"
 #include "library/fs_util.h"
+#include "library/file_copier.h"
+#include <chrono>
+#include <thread>
 #include "common/log.h"
 #include <cstdio>
 #include <functional>
@@ -288,6 +291,36 @@ static void test_bios_scanner() {
     std::remove(path.c_str());
 }
 
+static void test_file_copier() {
+    std::printf("File manager: classify + copy\n");
+    std::string dir = "/tmp/ps2emu_copier_test";
+    fs::make_dirs(dir + "/dst");
+    // BIOS-like file
+    std::vector<u8> rom(4 * 1024 * 1024, 0);
+    auto entry = [&](u32 off, const char* name, u32 size) {
+        std::memcpy(&rom[off], name, std::strlen(name));
+        std::memcpy(&rom[off + 12], &size, 4);
+    };
+    entry(0x2700, "RESET", 0x2700); entry(0x2710, "ROMDIR", 0x50); entry(0x2720, "EXTINFO", 0x10); entry(0x2730, "ROMVER", 0x10);
+    std::memcpy(&rom[0x2760], "0160EC20010704", 14);
+    fs::write_file(dir + "/bios.bin", rom.data(), rom.size());
+    fs::write_file(dir + "/notes.txt", "hi", 2);
+    std::string detail;
+    CHECK_EQ((int)classify_file(dir + "/bios.bin", &detail), (int)FileKind::Bios);
+    CHECK_EQ(detail == "Europe v1.60 (2001-07-04)", true);
+    CHECK_EQ((int)classify_file(dir + "/notes.txt"), (int)FileKind::Other);
+
+    FileCopier copier;
+    std::string err, msg;
+    CHECK_EQ(copier.start({{dir + "/bios.bin", dir + "/dst/bios.bin"}}, err), true);
+    for (int i = 0; i < 500 && !copier.take_finished(msg); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK_EQ(msg == "Done: 1 file(s) copied.", true);
+    std::vector<u8> back;
+    CHECK_EQ(fs::read_file(dir + "/dst/bios.bin", back) && back == rom, true);
+    CHECK_EQ(fs::exists(dir + "/dst/bios.bin.part"), false);
+    std::system(("rm -rf " + dir).c_str());
+}
+
 static void test_vu() {
     std::printf("VU0 macro + VU1 micro\n");
     VU vu(1);
@@ -323,6 +356,7 @@ int main(int argc, char** argv) {
     test_gs();
     test_bios_scanner();
     test_vu();
+    test_file_copier();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed ? 1 : 0;
 }

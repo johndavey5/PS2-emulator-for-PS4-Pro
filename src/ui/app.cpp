@@ -20,7 +20,8 @@ static AppPaths make_paths(const std::string& root, const std::vector<std::strin
     return p;
 }
 
-App::App(const std::string& root, const std::vector<std::string>& extra) : lib_(make_paths(root, extra)) {
+App::App(const std::string& root, const std::vector<std::string>& extra, const std::vector<std::string>& browse)
+    : lib_(make_paths(root, extra)), browse_roots_(browse) {
     load_settings();
     lib_.load_title_db();
     lib_.rescan();
@@ -109,10 +110,20 @@ void App::frame(const InputState& in, Canvas& c) {
     }
     prev_buttons_ = in.buttons;
 
+    std::string copy_msg;
+    if (copier_.take_finished(copy_msg)) {
+        lib_.rescan();
+        games_ = lib_.games();
+        bios_ = lib_.bios();
+        sel_ = std::min(sel_, std::max(0, (int)games_.size() - 1));
+        if (screen_ != Screen::Game && screen_ != Screen::Paused) show_message("File copy", copy_msg);
+    }
+
     switch (screen_) {
         case Screen::Library: handle_library(pressed); break;
         case Screen::BiosSelect: handle_bios(pressed); break;
         case Screen::Paused: handle_paused(pressed); break;
+        case Screen::Files: handle_files(pressed); break;
         case Screen::Message:
             if (pressed & (BTN_CROSS | BTN_CIRCLE)) screen_ = msg_return_;
             break;
@@ -141,8 +152,10 @@ void App::frame(const InputState& in, Canvas& c) {
         case Screen::BiosSelect: draw_bios(c); break;
         case Screen::Game: draw_game(c); break;
         case Screen::Paused: draw_game(c); draw_paused(c); break;
+        case Screen::Files: draw_files(c); break;
         case Screen::Message:
             if (msg_return_ == Screen::Game || msg_return_ == Screen::Paused) draw_game(c);
+            else if (msg_return_ == Screen::Files) draw_files(c);
             else draw_library(c);
             draw_message(c);
             break;
@@ -160,6 +173,7 @@ void App::handle_library(u32 p) {
         return;
     }
     if (p & BTN_SQUARE) { screen_ = Screen::BiosSelect; return; }
+    if (p & BTN_R1) { open_dir(""); screen_ = Screen::Files; return; }
     if (n == 0) return;
     if (p & BTN_RIGHT) sel_ = std::min(n - 1, sel_ + 1);
     if (p & BTN_LEFT) sel_ = std::max(0, sel_ - 1);
@@ -266,8 +280,9 @@ void App::draw_library(Canvas& c) {
                   "No BIOS detected. Copy your PS2 BIOS dump (.bin) into: " + lib_.paths().bios, 2, kWarn, 2);
     }
     c.fill_rect(0, c.h - 48, c.w, 48, kPanel);
-    std::string hint = "X: Play    SQUARE: Choose BIOS    TRIANGLE: Rescan    " + std::to_string(games_.size()) + " game(s)";
+    std::string hint = "X: Play   SQUARE: BIOS   TRIANGLE: Rescan   R1: Copy from USB   " + std::to_string(games_.size()) + " game(s)";
     c.text(32, c.h - 32, hint, 2, kDim);
+    if (copier_.busy()) draw_copy_progress(c, c.w - 360, 8, 340);
 }
 
 void App::draw_bios(Canvas& c) {
@@ -327,4 +342,179 @@ void App::draw_message(Canvas& c) {
     wrap_text(c, x + 24, y + 80, w - 48, msg_body_.substr(0, nl), 2, kText, 1);
     if (nl != std::string::npos) wrap_text(c, x + 24, y + 110, w - 48, msg_body_.substr(nl + 1), 2, kDim, 2);
     c.text(x + 24, y + h - 30, "X: OK", 1, kDim);
+}
+
+// ---------------- File manager (copy BIOS / ISOs from USB) ----------------
+void App::open_dir(const std::string& dir) {
+    cur_dir_ = dir;
+    dir_entries_.clear();
+    if (dir.empty()) {
+        for (auto& r : browse_roots_) {
+            if (!fs::is_dir(r)) continue;
+            fs::DirEntry e;
+            e.name = r;
+            e.path = r;
+            e.is_dir = true;
+            e.size = fs::free_space(r);
+            dir_entries_.push_back(e);
+        }
+    } else {
+        dir_entries_ = fs::list_dir(dir);
+    }
+    file_sel_ = 0;
+    file_scroll_ = 0;
+}
+
+const App::FileInfo& App::info_for(const fs::DirEntry& e) {
+    auto it = file_info_.find(e.path);
+    if (it != file_info_.end()) return it->second;
+    FileInfo fi;
+    if (!e.is_dir) fi.kind = classify_file(e.path, &fi.detail);
+    return file_info_[e.path] = fi;
+}
+
+std::string App::dest_for(const fs::DirEntry& e, const FileInfo& fi) {
+    if (fi.kind == FileKind::Ps2Iso) return fs::join(lib_.paths().isos, e.name);
+    if (fi.kind == FileKind::Bios) return fs::join(lib_.paths().bios, e.name);
+    return "";
+}
+
+void App::copy_entries(const std::vector<fs::DirEntry>& entries) {
+    std::vector<FileCopier::Job> jobs;
+    int skipped = 0;
+    for (auto& e : entries) {
+        if (e.is_dir) continue;
+        const FileInfo& fi = info_for(e);
+        std::string dst = dest_for(e, fi);
+        if (dst.empty()) continue;
+        if (fs::exists(dst)) { skipped++; continue; }
+        jobs.push_back({e.path, dst});
+    }
+    if (jobs.empty()) {
+        show_message("Nothing to copy", skipped ? "Those files are already in the app's folders."
+                                                : "No PS2 game ISOs or PS2 BIOS files here.");
+        return;
+    }
+    std::string err;
+    if (!copier_.start(jobs, err)) show_message("Can't copy", err);
+}
+
+void App::handle_files(u32 p) {
+    if (copier_.busy()) {  // while copying, only allow cancel
+        if (p & BTN_CIRCLE) copier_.cancel();
+        return;
+    }
+    int n = (int)dir_entries_.size();
+    if (p & BTN_CIRCLE) {
+        if (cur_dir_.empty()) { screen_ = Screen::Library; return; }
+        bool at_root = false;
+        for (auto& r : browse_roots_) if (cur_dir_ == r) at_root = true;
+        std::string prev = cur_dir_;
+        open_dir(at_root ? "" : fs::parent(cur_dir_));
+        for (int i = 0; i < (int)dir_entries_.size(); i++) if (dir_entries_[i].path == prev) file_sel_ = i;
+        return;
+    }
+    if (p & BTN_L1) { screen_ = Screen::Library; return; }
+    if (n == 0) return;
+    if (p & BTN_DOWN) file_sel_ = std::min(n - 1, file_sel_ + 1);
+    if (p & BTN_UP) file_sel_ = std::max(0, file_sel_ - 1);
+    if (p & BTN_RIGHT) file_sel_ = std::min(n - 1, file_sel_ + 10);
+    if (p & BTN_LEFT) file_sel_ = std::max(0, file_sel_ - 10);
+    if (p & BTN_TRIANGLE && !cur_dir_.empty()) { copy_entries(dir_entries_); return; }
+    if (p & BTN_CROSS) {
+        const fs::DirEntry e = dir_entries_[file_sel_];
+        if (e.is_dir) { open_dir(e.path); return; }
+        const FileInfo& fi = info_for(e);
+        if (fi.kind == FileKind::Other) {
+            show_message("Not a PS2 file", e.name + " is not a PS2 game ISO or a PS2 BIOS dump.");
+            return;
+        }
+        std::string dst = dest_for(e, fi);
+        if (fs::exists(dst)) {
+            show_message("Already copied", e.name + " is already in the " +
+                                               (fi.kind == FileKind::Bios ? "BIOS" : "games") + " folder.");
+            return;
+        }
+        copy_entries({e});
+    }
+}
+
+void App::draw_copy_progress(Canvas& c, int x, int y, int w) {
+    unsigned long long done = copier_.bytes_done, total = copier_.bytes_total;
+    int pct = total ? (int)(done * 100 / total) : 0;
+    c.fill_rect(x, y, w, 48, rgb(40, 46, 72));
+    c.text(x + 10, y + 8, "Copying " + std::to_string(copier_.file_index.load()) + "/" +
+                              std::to_string(copier_.file_count.load()) + "  " + std::to_string(pct) + "%", 1, kText);
+    c.fill_rect(x + 10, y + 26, w - 20, 12, rgb(20, 22, 36));
+    c.fill_rect(x + 10, y + 26, (w - 20) * pct / 100, 12, kAccent);
+}
+
+void App::draw_files(Canvas& c) {
+    c.clear(kBg);
+    c.fill_rect(0, 0, c.w, 64, kPanel);
+    c.text(32, 20, "COPY FROM USB", 3, kAccent);
+    std::string where = cur_dir_.empty() ? "Choose a drive" : cur_dir_;
+    if ((int)where.size() > 48) where = ".." + where.substr(where.size() - 46);
+    c.text(c.w - 32 - Canvas::text_width(where, 2), 24, where, 2, kDim);
+
+    const int x0 = 40, y0 = 84, row_h = 34, rows = (c.h - y0 - 120) / row_h;
+    if (dir_entries_.empty()) {
+        if (cur_dir_.empty()) {
+            c.text(x0, y0 + 20, "No USB drive found.", 3, kText);
+            c.text(x0, y0 + 80, "Plug in a USB drive (exFAT or FAT32) with your PS2 ISOs", 2, kDim);
+            c.text(x0, y0 + 110, "and BIOS file, then press O and R1 again.", 2, kDim);
+        } else {
+            c.text(x0, y0 + 20, "This folder is empty.", 2, kDim);
+        }
+    }
+    if (file_sel_ < file_scroll_) file_scroll_ = file_sel_;
+    if (file_sel_ >= file_scroll_ + rows) file_scroll_ = file_sel_ - rows + 1;
+    for (int i = file_scroll_; i < (int)dir_entries_.size() && i < file_scroll_ + rows; i++) {
+        const fs::DirEntry& e = dir_entries_[i];
+        int y = y0 + (i - file_scroll_) * row_h;
+        if (i == file_sel_) c.fill_rect(x0 - 10, y - 6, c.w - 2 * x0 + 20, row_h - 2, rgb(50, 60, 100));
+        std::string name = e.name;
+        if ((int)name.size() > 52) name = name.substr(0, 50) + "..";
+        if (e.is_dir) {
+            c.text(x0, y, "[DIR]", 2, kAccent);
+            c.text(x0 + 100, y, name, 2, kText);
+            if (cur_dir_.empty() && e.size) c.text(c.w - 360, y, fs::human_size(e.size) + " free", 2, kDim);
+            continue;
+        }
+        const FileInfo& fi = info_for(e);
+        c.text(x0 + 100, y, name, 2, fi.kind == FileKind::Other ? kDim : kText);
+        c.text(c.w - 560, y, fs::human_size(e.size), 2, kDim);
+        if (fi.kind == FileKind::Ps2Iso) {
+            bool have = fs::exists(dest_for(e, fi));
+            c.text(c.w - 380, y, have ? "IN LIBRARY" : "PS2 GAME " + fi.detail, 2, have ? kDim : rgb(110, 220, 120));
+        } else if (fi.kind == FileKind::Bios) {
+            bool have = fs::exists(dest_for(e, fi));
+            c.text(c.w - 380, y, have ? "IN LIBRARY" : "BIOS", 2, have ? kDim : kWarn);
+        }
+    }
+
+    c.fill_rect(0, c.h - 48, c.w, 48, kPanel);
+    std::string hint = cur_dir_.empty() ? "X: Open drive    O: Back to library"
+                                        : "X: Open/copy   TRIANGLE: Copy all PS2 files here   O: Up   L1: Library";
+    c.text(32, c.h - 32, hint, 2, kDim);
+    c.text(32, c.h - 100, "Games go to " + lib_.paths().isos + "   BIOS goes to " + lib_.paths().bios, 1, rgb(100, 105, 130));
+
+    if (copier_.busy()) {
+        c.blend_rect(0, 0, c.w, c.h, rgb(0, 0, 0), 150);
+        int w = 760, h = 190, x = (c.w - w) / 2, y = (c.h - h) / 2;
+        c.fill_rect(x, y, w, h, kPanel);
+        c.rect_outline(x, y, w, h, 2, kAccent);
+        c.text(x + 24, y + 20, "Copying...", 3, kText);
+        std::string nm = copier_.current_name();
+        if ((int)nm.size() > 44) nm = nm.substr(0, 42) + "..";
+        c.text(x + 24, y + 64, nm, 2, kDim);
+        unsigned long long done = copier_.bytes_done, total = copier_.bytes_total;
+        int pct = total ? (int)(done * 100 / total) : 0;
+        c.fill_rect(x + 24, y + 100, w - 48, 24, rgb(20, 22, 36));
+        c.fill_rect(x + 24, y + 100, (w - 48) * pct / 100, 24, kAccent);
+        c.text(x + 24, y + 140, fs::human_size(done) + " / " + fs::human_size(total) + "  (" + std::to_string(pct) +
+                                    "%)   file " + std::to_string(copier_.file_index.load()) + "/" +
+                                    std::to_string(copier_.file_count.load()), 2, kText);
+        c.text(x + 24, y + h - 22, "O: Cancel", 1, kDim);
+    }
 }
