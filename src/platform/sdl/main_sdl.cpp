@@ -69,7 +69,8 @@ int main(int argc, char** argv) {
         else if (a == "--frames" && i + 1 < argc) screenshot_frames = std::atoi(argv[++i]);
         else if (a == "--press" && i + 1 < argc) {
             std::string k = argv[++i];
-            u32 b = k == "cross" ? (u32)BTN_CROSS : k == "square" ? (u32)BTN_SQUARE : k == "right" ? (u32)BTN_RIGHT : k == "down" ? (u32)BTN_DOWN : 0u;
+            u32 b = k == "cross" ? (u32)BTN_CROSS : k == "square" ? (u32)BTN_SQUARE : k == "right" ? (u32)BTN_RIGHT
+                  : k == "down" ? (u32)BTN_DOWN : k == "menu" ? (u32)BTN_MENU : k == "wait" ? 0u : 0u;
             scripted.push_back(b);
             scripted.push_back(0);
         } else root = a;

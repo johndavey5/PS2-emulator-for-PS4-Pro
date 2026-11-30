@@ -1,12 +1,49 @@
+<p align="center"><img src="docs/images/icon.png" width="160" alt="PS2EMU icon"></p>
+
 # PS2EMU — PlayStation 2 emulator for PS4 / PS4 Pro
 
-A PlayStation 2 emulator written from scratch in C++17. It targets jailbroken PS4 / PS4 Pro
-consoles (OpenOrbis homebrew toolchain) and also builds on Linux desktop for development.
+PS2EMU is a PlayStation 2 emulator written from scratch in C++17. It runs as a homebrew app on
+jailbroken PS4 / PS4 Pro consoles (built with the OpenOrbis toolchain) and also builds on Linux
+desktop for development and testing.
 
-> **Status: early development.** The library browser, the BIOS/ISO detection and the cover art
-> work. The emulator core has every major PS2 component implemented and unit-tested, but it has
-> **not yet booted a commercial game**, and the interpreter is too slow for full speed on PS4.
-> See [Roadmap](#roadmap).
+It opens a console-style **game library**. Put your PS2 BIOS dump and your PS2 game ISOs in their
+folders, and the app detects them on launch, names each game and **downloads its cover art
+automatically**. Pick a game with ✕ to boot it.
+
+> **Status: early development (v0.01).** The library browser, the BIOS/ISO detection and the
+> cover art work. The emulator core has every major PS2 component implemented and unit-tested,
+> but it has **not yet booted a commercial game**, and the interpreter is not yet fast enough
+> for full speed on PS4. See [Roadmap](#roadmap).
+
+## Download
+
+**PS4 package:** [`release/PS2EMU-v0.01.pkg`](release/PS2EMU-v0.01.pkg)
+(SHA-256 in [`release/PS2EMU-v0.01.pkg.sha256`](release/PS2EMU-v0.01.pkg.sha256)). Installation
+steps are [below](#installing-on-ps4--ps4-pro).
+
+## Screenshots
+
+**Game library.** PS2 ISOs are detected, titled and shown with downloaded cover art:
+
+![Game library](docs/images/library.png)
+
+**BIOS selection.** Every BIOS dump in the `bios` folder is identified by region, version and date:
+
+![BIOS select](docs/images/bios_select.png)
+
+**First run.** The app tells you where to copy your BIOS and games:
+
+| No BIOS banner | Trying to play without a BIOS |
+|---|---|
+| ![First run](docs/images/first_run.png) | ![No BIOS](docs/images/no_bios_message.png) |
+
+**In-game emulator menu** (L3 + R3 on the DualShock 4):
+
+![Pause menu](docs/images/pause_menu.png)
+
+*(Screenshots are from the desktop build, which runs the same UI code as the PS4 build. The
+games shown are test ISOs that only contain a `SYSTEM.CNF`. Cover art is downloaded from the
+community `xlenore/ps2-covers` collection.)*
 
 ## Features
 
@@ -35,8 +72,8 @@ or a USB drive. You must dump the BIOS from your own PS2. It is not included.
 ## Installing on PS4 / PS4 Pro
 
 1. You need a jailbroken console with a homebrew enabler (e.g. GoldHEN).
-2. Install `IV0000-PS2E00001_00-PS2EMULATOR00000.pkg` from Debug Settings → Package Installer
-   (or your preferred PKG installer).
+2. Copy [`release/PS2EMU-v0.01.pkg`](release/PS2EMU-v0.01.pkg) to a USB drive (or your PKG sender) and
+   install it with GoldHEN's Package Installer / Debug Settings → Package Installer.
 3. Launch **PS2EMU** once so it creates `/data/ps2emu/...`, then copy your BIOS and ISOs over.
 4. Press TRIANGLE in the library to rescan.
 
