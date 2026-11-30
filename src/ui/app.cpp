@@ -4,6 +4,7 @@
 #include "common/log.h"
 #include <algorithm>
 #include <chrono>
+#include <thread>
 
 static const u32 kBg = rgb(18, 20, 32), kPanel = rgb(32, 36, 56), kAccent = rgb(70, 130, 255);
 static const u32 kText = rgb(235, 235, 245), kDim = rgb(140, 145, 170), kWarn = rgb(255, 190, 70);
@@ -80,6 +81,11 @@ void App::launch(GameEntry* g) {
     sys_ = std::make_unique<System>();
     if (!sys_->enable_jit(true)) LOGW("app", "JIT unavailable, using the interpreter");
     sys_->set_gs_threaded(true);
+    // Rasterize on the remaining cores: the EE and GS threads take two; a PS4 Pro gives a game 6.
+    unsigned hc = std::thread::hardware_concurrency();
+    int raster = hc >= 3 ? (int)std::min(4u, hc - 2) : 4;
+    sys_->set_raster_threads(raster);
+    LOGI("app", "raster threads: %d", raster);
     sys_->load_bios(rom);
     if (!sys_->insert_disc(g->path)) {
         sys_.reset();

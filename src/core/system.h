@@ -41,6 +41,7 @@ public:
     VU& vu1() { return vu1_; }
     // Draw on a separate thread / CPU core.
     void set_gs_threaded(bool on) { gs_.set_threaded(on); }
+    void set_raster_threads(int n) { gs_.set_raster_threads(n); }
     void run_frame();          // emulates one video frame
     void run_cycles(u64 ee_cycles);
 

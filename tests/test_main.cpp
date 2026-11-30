@@ -4,6 +4,7 @@
 #include "library/fs_util.h"
 #include "library/file_copier.h"
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 #include "common/log.h"
 #include <cstdio>
@@ -370,6 +371,63 @@ static void test_gs_impl(bool threaded) {
 
 static void test_gs() { test_gs_impl(false); test_gs_impl(true); }
 
+static u64 gs_scene_hash(int threads, bool gs_thread) {
+    Intc intc;
+    GS gs(intc);
+    gs.set_raster_threads(threads);
+    gs.set_threaded(gs_thread);
+    u32 seed = 99;
+    auto R = [&]() { seed = seed * 1103515245u + 12345u; return (u64)(seed >> 8); };
+    for (int batch = 0; batch < 150; batch++) {
+        u32 psm = (R() % 3 == 0) ? GS::PSMCT16 : (R() % 2 ? GS::PSMCT32 : GS::PSMCT24);
+        u64 fbp = R() % 4 * 70;  // frame buffers that later get sampled as textures
+        gs.write_reg(0x4C, fbp | (10ull << 16) | ((u64)psm << 24) | ((R() % 4 == 0) ? (0x00FF00FFull << 32) : 0));
+        gs.write_reg(0x40, ((u64)(R() % 20)) | ((u64)(600 + R() % 39) << 16) | ((u64)(R() % 20) << 32) | ((u64)(400 + R() % 47) << 48));
+        gs.write_reg(0x4E, 300 | ((R() % 3) << 24) | ((R() % 3 == 0) ? (1ull << 32) : 0));
+        gs.write_reg(0x47, (R() & 1) | ((R() % 8) << 1) | ((R() & 0xFF) << 4) | ((R() % 4) << 12) | ((R() & 1) << 16) | ((R() % 4) << 17));
+        gs.write_reg(0x42, (R() & 0xFF) | ((R() & 0xFF) << 32));
+        gs.write_reg(0x46, R() & 1);
+        gs.write_reg(0x45, R() % 4 == 0);
+        if (R() % 6 == 0) {  // upload a small 8-bit texture + 16-color... CT32 CLUT, then load the CLUT
+            gs.write_reg(0x50, ((u64)(8000 + R() % 64) << 32) | (1ull << 48) | ((u64)GS::PSMCT32 << 56));
+            gs.write_reg(0x51, 0); gs.write_reg(0x52, 16 | (16ull << 32)); gs.write_reg(0x53, 0);
+            for (int i = 0; i < 128; i++) gs.write_hwreg(R() | (R() << 32));
+        }
+        bool tex = R() % 2;
+        if (tex) {  // sample either a just-drawn frame buffer (render-to-texture) or the uploaded area
+            u64 tbp = (R() % 2) ? (R() % 4 * 70) * 32 : 8000;
+            u64 tpsm = R() % 3 == 0 ? GS::PSMT8 : GS::PSMCT32;
+            u64 tex0 = tbp | (10ull << 14) | (tpsm << 20) | (8ull << 26) | (8ull << 30) | ((R() & 1) << 34) | ((R() % 4) << 35) |
+                       (8000ull << 37) | (0ull << 51) | ((R() % 2 ? 1ull : 0ull) << 61);
+            gs.write_reg(0x06, tex0);
+            gs.write_reg(0x14, (R() & 1) << 5);  // bilinear sometimes
+        }
+        u64 type = (R() % 4 == 0) ? 6 : 3 + R() % 3;
+        gs.write_reg(0x00, type | ((R() & 1) << 3) | (tex ? 0x10 | 0x100 : 0) | ((R() & 1) << 6));
+        for (int v = 0; v < 12; v++) {
+            gs.write_reg(0x01, R() | (R() << 24));
+            gs.write_reg(0x03, (R() % 4096) | ((R() % 4096) << 16));
+            gs.write_reg(0x05, (R() % (660 * 16)) | ((R() % (460 * 16)) << 16) | (R() << 32));
+        }
+    }
+    gs.sync();
+    u64 h = 1469598103934665603ull;
+    for (u32 i = 0; i < GS::kVramSize; i++) { h ^= gs.vram()[i]; h *= 1099511628211ull; }
+    gs.set_threaded(false);
+    return h;
+}
+
+// Multi-threaded rasterization must produce exactly the same VRAM as single-threaded,
+// including render-to-texture, feedback, aliased buffers, uploads and CLUT loads.
+static void test_gs_multithread() {
+    std::printf("GS: multi-threaded rasterizer is bit-identical\n");
+    u64 ref = gs_scene_hash(1, false);
+    CHECK_EQ(gs_scene_hash(2, false), ref);
+    CHECK_EQ(gs_scene_hash(4, false), ref);
+    CHECK_EQ(gs_scene_hash(4, true), ref);
+    CHECK_EQ(gs_scene_hash(7, true), ref);
+}
+
 static void test_bios_scanner() {
     std::printf("BIOS identification\n");
     std::vector<u8> rom(4 * 1024 * 1024, 0);
@@ -560,6 +618,7 @@ int main(int argc, char** argv) {
     test_iop_jit_program();
     test_iop_jit_fuzz();
     test_gs();
+    test_gs_multithread();
     test_bios_scanner();
     test_vu();
     test_vu_jit_fuzz();

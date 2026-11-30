@@ -6,9 +6,9 @@
 
 static FORCE_INLINE int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
-u32 GS::fetch_texel(int u, int v) {
-    u64 tex0 = cur_->tex0;
-    u64 clamp = cur_->clamp;
+u32 GS::Raster::fetch_texel(int u, int v) {
+    u64 tex0 = j_.ctx.tex0;
+    u64 clamp = j_.ctx.clamp;
     int tw = 1 << std::min<u32>((tex0 >> 26) & 15, 10);
     int th = 1 << std::min<u32>((tex0 >> 30) & 15, 10);
     auto wrap = [](int c, int size, u32 mode, int minv, int maxv) {
@@ -26,12 +26,12 @@ u32 GS::fetch_texel(int u, int v) {
     v = wrap(v, th, wmt, minv, maxv);
 
     u32 tbp = tex0 & 0x3FFF, tbw = (tex0 >> 14) & 0x3F, psm = (tex0 >> 20) & 0x3F;
-    u32 raw = read_pixel(psm, tbp, tbw, (u32)u, (u32)v);
+    u32 raw = gs_.read_pixel(psm, tbp, tbw, (u32)u, (u32)v);
     switch (psm) {
         case PSMCT32: case PSMZ32: return raw;
         case PSMCT24: case PSMZ24: {
-            bool aem = (texa_ >> 15) & 1;
-            u32 a = (aem && raw == 0) ? 0 : (texa_ & 0xFF);
+            bool aem = (j_.texa >> 15) & 1;
+            u32 a = (aem && raw == 0) ? 0 : (j_.texa & 0xFF);
             return raw | (a << 24);
         }
         case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: return expand16((u16)raw);
@@ -39,8 +39,8 @@ u32 GS::fetch_texel(int u, int v) {
     }
 }
 
-u32 GS::sample_texture(float u, float v) {
-    bool bilinear = (cur_->tex1 >> 5) & 1;  // MMAG
+u32 GS::Raster::sample_texture(float u, float v) {
+    bool bilinear = (j_.ctx.tex1 >> 5) & 1;  // MMAG
     if (!bilinear) return fetch_texel((int)std::floor(u), (int)std::floor(v));
     u -= 0.5f;
     v -= 0.5f;
@@ -57,10 +57,10 @@ u32 GS::sample_texture(float u, float v) {
     return out;
 }
 
-void GS::render_span_pixel(int x, int y, u32 z, u32 rgba, float s, float t, float q, u8 fog, bool use_uv,
+void GS::Raster::render_span_pixel(int x, int y, u32 z, u32 rgba, float s, float t, float q, u8 fog, bool use_uv,
                            float u, float v) {
-    const Context& c = *cur_;
-    u64 prim = cur_prim_;
+    const Context& c = j_.ctx;
+    u64 prim = j_.prim;
     int r = rgba & 0xFF, g = (rgba >> 8) & 0xFF, b = (rgba >> 16) & 0xFF, a = rgba >> 24;
 
     if (prim & 0x10) {  // TME
@@ -95,7 +95,7 @@ void GS::render_span_pixel(int x, int y, u32 z, u32 rgba, float s, float t, floa
         }
     }
     if (prim & 0x20) {  // FGE
-        int fr = fogcol_ & 0xFF, fg = (fogcol_ >> 8) & 0xFF, fb = (fogcol_ >> 16) & 0xFF;
+        int fr = j_.fogcol & 0xFF, fg = (j_.fogcol >> 8) & 0xFF, fb = (j_.fogcol >> 16) & 0xFF;
         r = (fog * r + (255 - fog) * fr) >> 8;
         g = (fog * g + (255 - fog) * fg) >> 8;
         b = (fog * b + (255 - fog) * fb) >> 8;
@@ -134,14 +134,14 @@ void GS::render_span_pixel(int x, int y, u32 z, u32 rgba, float s, float t, floa
     u32* fp32 = nullptr;
     u16* fp16 = nullptr;
     switch (fpsm) {
-        case PSMCT32: case PSMCT24: fp32 = (u32*)vram_.get() + addr32(fbp, fbw, x, y); break;
-        case PSMZ32: case PSMZ24: fp32 = (u32*)vram_.get() + addrz32(fbp, fbw, x, y); break;
-        case PSMCT16: fp16 = (u16*)vram_.get() + addr16(fbp, fbw, x, y); break;
-        case PSMCT16S: fp16 = (u16*)vram_.get() + addr16s(fbp, fbw, x, y); break;
-        case PSMZ16: fp16 = (u16*)vram_.get() + addrz16(fbp, fbw, x, y); break;
-        case PSMZ16S: fp16 = (u16*)vram_.get() + addrz16s(fbp, fbw, x, y); break;
+        case PSMCT32: case PSMCT24: fp32 = (u32*)gs_.vram_.get() + addr32(fbp, fbw, x, y); break;
+        case PSMZ32: case PSMZ24: fp32 = (u32*)gs_.vram_.get() + addrz32(fbp, fbw, x, y); break;
+        case PSMCT16: fp16 = (u16*)gs_.vram_.get() + addr16(fbp, fbw, x, y); break;
+        case PSMCT16S: fp16 = (u16*)gs_.vram_.get() + addr16s(fbp, fbw, x, y); break;
+        case PSMZ16: fp16 = (u16*)gs_.vram_.get() + addrz16(fbp, fbw, x, y); break;
+        case PSMZ16S: fp16 = (u16*)gs_.vram_.get() + addrz16s(fbp, fbw, x, y); break;
     }
-    u32 dst = fp32 ? (fpsm == PSMCT24 || fpsm == PSMZ24 ? (*fp32 & 0xFFFFFF) : *fp32) : fp16 ? *fp16 : read_pixel(fpsm, fbp, fbw, x, y);
+    u32 dst = fp32 ? (fpsm == PSMCT24 || fpsm == PSMZ24 ? (*fp32 & 0xFFFFFF) : *fp32) : fp16 ? *fp16 : gs_.read_pixel(fpsm, fbp, fbw, x, y);
 
     if (test & 0x4000) {  // DATE
         bool bit = fb16 ? (dst >> 15) & 1 : (dst >> 31) & 1;
@@ -155,8 +155,8 @@ void GS::render_span_pixel(int x, int y, u32 z, u32 rgba, float s, float t, floa
         z = std::min(z, zmax);
         u32* zp32 = nullptr;
         u16* zp16 = nullptr;
-        if (zpsm == PSMZ32 || zpsm == PSMZ24) zp32 = (u32*)vram_.get() + addrz32(zbp, fbw, x, y);
-        else zp16 = (u16*)vram_.get() + (zpsm == PSMZ16 ? addrz16(zbp, fbw, x, y) : addrz16s(zbp, fbw, x, y));
+        if (zpsm == PSMZ32 || zpsm == PSMZ24) zp32 = (u32*)gs_.vram_.get() + addrz32(zbp, fbw, x, y);
+        else zp16 = (u16*)gs_.vram_.get() + (zpsm == PSMZ16 ? addrz16(zbp, fbw, x, y) : addrz16s(zbp, fbw, x, y));
         u32 zd = zp32 ? (zpsm == PSMZ24 ? (*zp32 & 0xFFFFFF) : *zp32) : *zp16;
         bool pass;
         switch ((test >> 17) & 3) {
@@ -181,7 +181,7 @@ void GS::render_span_pixel(int x, int y, u32 z, u32 rgba, float s, float t, floa
         da = (fpsm == PSMCT24 || fpsm == PSMZ24) ? 0x80 : (dst >> 24);
     }
 
-    if ((prim & 0x40) && !((pabe_ & 1) && !(a & 0x80))) {  // ABE
+    if ((prim & 0x40) && !((j_.pabe & 1) && !(a & 0x80))) {  // ABE
         u64 al = c.alpha;
         int sel_a = al & 3, sel_b = (al >> 2) & 3, sel_c = (al >> 4) & 3, sel_d = (al >> 6) & 3;
         int fix = (al >> 32) & 0xFF;
@@ -196,12 +196,12 @@ void GS::render_span_pixel(int x, int y, u32 z, u32 rgba, float s, float t, floa
         }
         r = out[0]; g = out[1]; b = out[2];
     }
-    if (dthe_ & 1) {
+    if (j_.dthe & 1) {
         static const int kDither[4][4] = {{-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};
         int dm = kDither[y & 3][x & 3];
         r += dm; g += dm; b += dm;
     }
-    if (colclamp_ & 1) { r = clamp255(r); g = clamp255(g); b = clamp255(b); }
+    if (j_.colclamp & 1) { r = clamp255(r); g = clamp255(g); b = clamp255(b); }
     else { r &= 0xFF; g &= 0xFF; b &= 0xFF; }
     if (c.fba & 1) a |= 0x80;
 
@@ -220,39 +220,39 @@ void GS::render_span_pixel(int x, int y, u32 z, u32 rgba, float s, float t, floa
     }
     if (fp32) *fp32 = (fpsm == PSMCT24 || fpsm == PSMZ24) ? ((*fp32 & 0xFF000000) | (out & 0xFFFFFF)) : out;
     else if (fp16) *fp16 = (u16)out;
-    else write_pixel(fpsm, fbp, fbw, x, y, out);
-    pixels_this_frame++;
+    else gs_.write_pixel(fpsm, fbp, fbw, x, y, out);
+    pixels++;
 }
 
 static FORCE_INLINE u32 pack_rgba(int r, int g, int b, int a) {
     return (u32)clamp255(r) | ((u32)clamp255(g) << 8) | ((u32)clamp255(b) << 16) | ((u32)clamp255(a) << 24);
 }
 
-void GS::draw_point() {
-    const Vertex& v = vq_[0];
+void GS::Raster::draw_point() {
+    const Vertex& v = j_.v[0];
     int x = v.x >> 4, y = v.y >> 4;
-    u64 sc = cur_->scissor;
+    u64 sc = j_.ctx.scissor;
     if (x < (int)(sc & 0x7FF) || x > (int)((sc >> 16) & 0x7FF) || y < (int)((sc >> 32) & 0x7FF) ||
-        y > (int)((sc >> 48) & 0x7FF))
+        y > (int)((sc >> 48) & 0x7FF) || !owns(y))
         return;
-    render_span_pixel(x, y, v.z, pack_rgba(v.r, v.g, v.b, v.a), v.s, v.t, v.q, v.fog, (cur_prim_ >> 8) & 1,
+    render_span_pixel(x, y, v.z, pack_rgba(v.r, v.g, v.b, v.a), v.s, v.t, v.q, v.fog, (j_.prim >> 8) & 1,
                       v.u / 16.0f, v.v / 16.0f);
 }
 
-void GS::draw_line() {
-    const Vertex& a = vq_[0];
-    const Vertex& b = vq_[1];
-    u64 sc = cur_->scissor;
+void GS::Raster::draw_line() {
+    const Vertex& a = j_.v[0];
+    const Vertex& b = j_.v[1];
+    u64 sc = j_.ctx.scissor;
     int sx0 = sc & 0x7FF, sx1 = (sc >> 16) & 0x7FF, sy0 = (sc >> 32) & 0x7FF, sy1 = (sc >> 48) & 0x7FF;
     float x0 = a.x / 16.0f, y0 = a.y / 16.0f, x1 = b.x / 16.0f, y1 = b.y / 16.0f;
     int steps = (int)std::max(std::fabs(x1 - x0), std::fabs(y1 - y0));
     if (steps == 0) steps = 1;
-    bool gouraud = (cur_prim_ >> 3) & 1;
-    bool uvmode = (cur_prim_ >> 8) & 1;
+    bool gouraud = (j_.prim >> 3) & 1;
+    bool uvmode = (j_.prim >> 8) & 1;
     for (int i = 0; i < steps; i++) {
         float t = (float)i / steps;
         int x = (int)(x0 + (x1 - x0) * t), y = (int)(y0 + (y1 - y0) * t);
-        if (x < sx0 || x > sx1 || y < sy0 || y > sy1) continue;
+        if (x < sx0 || x > sx1 || y < sy0 || y > sy1 || !owns(y)) continue;
         u32 col = gouraud ? pack_rgba((int)(a.r + (b.r - a.r) * t), (int)(a.g + (b.g - a.g) * t),
                                       (int)(a.b + (b.b - a.b) * t), (int)(a.a + (b.a - a.a) * t))
                           : pack_rgba(b.r, b.g, b.b, b.a);
@@ -263,9 +263,9 @@ void GS::draw_line() {
     }
 }
 
-void GS::draw_sprite() {
-    Vertex a = vq_[0], b = vq_[1];
-    u64 sc = cur_->scissor;
+void GS::Raster::draw_sprite() {
+    Vertex a = j_.v[0], b = j_.v[1];
+    u64 sc = j_.ctx.scissor;
     int sx0 = sc & 0x7FF, sx1 = (sc >> 16) & 0x7FF, sy0 = (sc >> 32) & 0x7FF, sy1 = (sc >> 48) & 0x7FF;
     if (a.x > b.x) std::swap(a.x, b.x), std::swap(a.s, b.s), std::swap(a.u, b.u);
     if (a.y > b.y) std::swap(a.y, b.y), std::swap(a.t, b.t), std::swap(a.v, b.v);
@@ -275,9 +275,10 @@ void GS::draw_sprite() {
     int cy0 = std::max(y0, sy0), cy1 = std::min(y1 - 1, sy1);
     if (cx0 > cx1 || cy0 > cy1) return;
     float w = (b.x - a.x) / 16.0f, h = (b.y - a.y) / 16.0f;
-    bool uvmode = (cur_prim_ >> 8) & 1;
+    bool uvmode = (j_.prim >> 8) & 1;
     u32 col = pack_rgba(b.r, b.g, b.b, b.a);
     for (int y = cy0; y <= cy1; y++) {
+        if (!owns(y)) continue;
         float ty = h > 0 ? ((y - a.y / 16.0f)) / h : 0;
         for (int x = cx0; x <= cx1; x++) {
             float tx = w > 0 ? ((x - a.x / 16.0f)) / w : 0;
@@ -289,9 +290,9 @@ void GS::draw_sprite() {
     }
 }
 
-void GS::draw_triangle() {
-    const Vertex* v[3] = {&vq_[0], &vq_[1], &vq_[2]};
-    u64 sc = cur_->scissor;
+void GS::Raster::draw_triangle() {
+    const Vertex* v[3] = {&j_.v[0], &j_.v[1], &j_.v[2]};
+    u64 sc = j_.ctx.scissor;
     int sx0 = sc & 0x7FF, sx1 = (sc >> 16) & 0x7FF, sy0 = (sc >> 32) & 0x7FF, sy1 = (sc >> 48) & 0x7FF;
 
     // Edge functions in 12.4 fixed point (64-bit to avoid overflow).
@@ -310,10 +311,10 @@ void GS::draw_triangle() {
     miny = std::max(miny, sy0); maxy = std::min(maxy, sy1);
     if (minx > maxx || miny > maxy) return;
 
-    bool gouraud = (cur_prim_ >> 3) & 1;
-    bool uvmode = (cur_prim_ >> 8) & 1;
-    bool tme = (cur_prim_ >> 4) & 1;
-    bool fge = (cur_prim_ >> 5) & 1;
+    bool gouraud = (j_.prim >> 3) & 1;
+    bool uvmode = (j_.prim >> 8) & 1;
+    bool tme = (j_.prim >> 4) & 1;
+    bool fge = (j_.prim >> 5) & 1;
 
     // Edge i: E(px,py) = A*px + B*py + C, with E >= 0 (plus top-left bias) inside.
     struct Edge { s64 A, B, C, bias; };
@@ -350,9 +351,10 @@ void GS::draw_triangle() {
         t0[2] = V0.q; t1[2] = d(V0.q, V1.q); t2[2] = d(V0.q, V2.q);
     }
     double f0 = V0.fog, f1 = d(V0.fog, V1.fog), f2 = d(V0.fog, V2.fog);
-    u32 flat = pack_rgba(vq_[2].r, vq_[2].g, vq_[2].b, vq_[2].a);
+    u32 flat = pack_rgba(j_.v[2].r, j_.v[2].g, j_.v[2].b, j_.v[2].a);
 
     for (int y = miny; y <= maxy; y++) {
+        if (!owns(y)) continue;
         s64 py = (s64)y << 4;
         // Exact covered x-range on this row: intersect the half-planes of the three edges.
         int xa = minx, xb = maxx;
@@ -395,6 +397,45 @@ void GS::draw_triangle() {
             u8 fog = fge ? (u8)(f0 + f1 * l1 + f2 * l2) : 0;
             render_span_pixel(x, y, z, col, s, t, q, fog, uvmode, u, vv);
         }
+    }
+}
+
+
+u32 GS::Raster::expand16(u16 c) const {
+    u32 r = (c & 0x1F) << 3, g = ((c >> 5) & 0x1F) << 3, b = ((c >> 10) & 0x1F) << 3;
+    u32 rgb = r | (g << 8) | (b << 16);
+    u32 a;
+    bool aem = (j_.texa >> 15) & 1;
+    if (c & 0x8000) a = (j_.texa >> 32) & 0xFF;
+    else a = (aem && rgb == 0) ? 0 : (j_.texa & 0xFF);
+    return rgb | (a << 24);
+}
+
+u32 GS::Raster::lookup_clut(u32 index) {
+    u64 tex0 = j_.ctx.tex0;
+    u32 psm = (tex0 >> 20) & 0x3F;
+    u32 cpsm = (tex0 >> 51) & 0xF;
+    u32 csa = (tex0 >> 56) & 0x1F;
+    bool t4 = psm == PSMT4 || psm == PSMT4HL || psm == PSMT4HH;
+    if (cpsm == PSMCT32 || cpsm == PSMCT24) {
+        u32 i = t4 ? ((csa & 15) * 16 + index) & 255 : index & 255;
+        u32 c = gs_.clut_[i] | ((u32)gs_.clut_[i + 256] << 16);
+        if (cpsm == PSMCT24) {
+            bool aem = (j_.texa >> 15) & 1;
+            c = (c & 0xFFFFFF) | ((aem && (c & 0xFFFFFF) == 0) ? 0 : ((u32)(j_.texa & 0xFF) << 24));
+        }
+        return c;
+    }
+    u32 i = t4 ? (csa * 16 + index) & 511 : index & 255;
+    return expand16(gs_.clut_[i]);
+}
+
+void GS::Raster::run() {
+    switch (j_.type) {
+        case 0: draw_point(); break;
+        case 1: draw_line(); break;
+        case 2: draw_triangle(); break;
+        default: draw_sprite(); break;
     }
 }
 

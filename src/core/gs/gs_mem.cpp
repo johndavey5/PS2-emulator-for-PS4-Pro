@@ -188,6 +188,7 @@ void GS::begin_transfer() {
 
 // Host -> local: 64 bits at a time, packed according to DPSM.
 void GS::exec_hwreg(u64 data) {
+    raster_barrier();
     if (!trx_active_ || (trxdir_ & 3) != 0) return;
     u32 dbp = (bitbltbuf_ >> 32) & 0x3FFF, dbw = (bitbltbuf_ >> 48) & 0x3F, dpsm = (bitbltbuf_ >> 56) & 0x3F;
     u32 dsax = (trxpos_ >> 32) & 0x7FF, dsay = (trxpos_ >> 48) & 0x7FF;
@@ -240,6 +241,7 @@ bool GS::read_hwreg(u64& out) {
 }
 
 void GS::local_to_local() {
+    raster_barrier();
     u32 sbp = bitbltbuf_ & 0x3FFF, sbw = (bitbltbuf_ >> 16) & 0x3F, spsm = (bitbltbuf_ >> 24) & 0x3F;
     u32 dbp = (bitbltbuf_ >> 32) & 0x3FFF, dbw = (bitbltbuf_ >> 48) & 0x3F, dpsm = (bitbltbuf_ >> 56) & 0x3F;
     u32 ssax = trxpos_ & 0x7FF, ssay = (trxpos_ >> 16) & 0x7FF;
@@ -261,6 +263,7 @@ void GS::local_to_local() {
 }
 
 void GS::load_clut(u64 tex0) {
+    if (((tex0 >> 61) & 7) != 0) raster_barrier();
     u32 cld = (tex0 >> 61) & 7;
     u32 cbp = (tex0 >> 37) & 0x3FFF;
     switch (cld) {
@@ -312,31 +315,3 @@ void GS::load_clut(u64 tex0) {
     }
 }
 
-u32 GS::expand16(u16 c) const {
-    u32 r = (c & 0x1F) << 3, g = ((c >> 5) & 0x1F) << 3, b = ((c >> 10) & 0x1F) << 3;
-    u32 rgb = r | (g << 8) | (b << 16);
-    u32 a;
-    bool aem = (texa_ >> 15) & 1;
-    if (c & 0x8000) a = (texa_ >> 32) & 0xFF;
-    else a = (aem && rgb == 0) ? 0 : (texa_ & 0xFF);
-    return rgb | (a << 24);
-}
-
-u32 GS::lookup_clut(u32 index) {
-    u64 tex0 = cur_->tex0;
-    u32 psm = (tex0 >> 20) & 0x3F;
-    u32 cpsm = (tex0 >> 51) & 0xF;
-    u32 csa = (tex0 >> 56) & 0x1F;
-    bool t4 = psm == PSMT4 || psm == PSMT4HL || psm == PSMT4HH;
-    if (cpsm == PSMCT32 || cpsm == PSMCT24) {
-        u32 i = t4 ? ((csa & 15) * 16 + index) & 255 : index & 255;
-        u32 c = clut_[i] | ((u32)clut_[i + 256] << 16);
-        if (cpsm == PSMCT24) {
-            bool aem = (texa_ >> 15) & 1;
-            c = (c & 0xFFFFFF) | ((aem && (c & 0xFFFFFF) == 0) ? 0 : ((u32)(texa_ & 0xFF) << 24));
-        }
-        return c;
-    }
-    u32 i = t4 ? (csa * 16 + index) & 511 : index & 255;
-    return expand16(clut_[i]);
-}

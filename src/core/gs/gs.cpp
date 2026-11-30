@@ -7,7 +7,10 @@
 
 GS::GS(Intc& intc) : intc_(intc), vram_(new u8[kVramSize]()) { reset(); }
 
-GS::~GS() { set_threaded(false); }
+GS::~GS() {
+    set_threaded(false);
+    set_raster_threads(1);
+}
 
 void GS::reset() {
     sync();
@@ -242,11 +245,10 @@ void GS::vertex_kick(bool draw) {
     vx.v = (uv_ >> 16) & 0x3FFF;
 
     u64 prim = prmodecont_ & 1 ? prim_ : ((prim_ & 7) | (prmode_ & ~7ull));
-    cur_prim_ = prim;
-    cur_ = &ctx_[(prim >> 9) & 1];
+    const Context& ctx = ctx_[(prim >> 9) & 1];
     // Convert to window coordinates (still 12.4)
-    vx.x -= (s32)(cur_->xyoffset & 0xFFFF);
-    vx.y -= (s32)((cur_->xyoffset >> 32) & 0xFFFF);
+    vx.x -= (s32)(ctx.xyoffset & 0xFFFF);
+    vx.y -= (s32)((ctx.xyoffset >> 32) & 0xFFFF);
 
     vcount_++;
     u32 type = prim_ & 7;
@@ -256,12 +258,20 @@ void GS::vertex_kick(bool draw) {
 
     if (draw) {
         prims_this_frame++;
-        switch (type) {
-            case 0: draw_point(); break;
-            case 1: case 2: draw_line(); break;
-            case 3: case 4: case 5: draw_triangle(); break;
-            case 6: draw_sprite(); break;
-        }
+        DrawJob job;
+        job.ctx = ctx;
+        job.prim = prim;
+        job.texa = texa_;
+        job.fogcol = fogcol_;
+        job.pabe = pabe_;
+        job.dthe = dthe_;
+        job.colclamp = colclamp_;
+        job.v[0] = vq_[0];
+        job.v[1] = vq_[1];
+        job.v[2] = vq_[2];
+        static const u8 kType[8] = {0, 1, 1, 2, 2, 2, 3, 0};
+        job.type = kType[type];
+        submit(job);
     }
     switch (type) {
         case 0: case 1: case 3: case 6: vcount_ = 0; break;
@@ -311,8 +321,17 @@ void GS::push(Cmd::Kind kind, u32 reg, const u128& d) {
 }
 
 void GS::sync() {
-    if (!threaded_) return;
-    while (tail_.load(std::memory_order_acquire) != head_.load(std::memory_order_relaxed)) std::this_thread::yield();
+    if (threaded_)
+        while (tail_.load(std::memory_order_acquire) != head_.load(std::memory_order_relaxed)) std::this_thread::yield();
+    raster_wait_idle();
+}
+
+// Waits until the raster threads drew everything queued (callable from any thread).
+void GS::raster_wait_idle() {
+    if (n_raster_ <= 1) return;
+    u64 h = job_head_.load(std::memory_order_acquire);
+    for (int k = 0; k < n_raster_; k++)
+        while (job_tail_[k].load(std::memory_order_acquire) < h) std::this_thread::yield();
 }
 
 void GS::worker() {
@@ -359,5 +378,165 @@ void GS::set_threaded(bool on) {
         }
         if (thread_.joinable()) thread_.join();
         threaded_ = false;
+    }
+}
+
+// ---------------- Raster threads ----------------
+// Each raster thread sees every primitive but only draws the 8-line bands it owns,
+// so no two threads touch the same pixel and per-pixel draw order is preserved.
+
+// VRAM block range [first, last) covered by a buffer of the given format/width/height.
+// Frame/Z buffers start on a page boundary (exact); textures may not (one page of slack).
+static std::pair<u32, u32> vram_range(u32 base_block, u32 bw, u32 psm, u32 height, bool page_aligned = false) {
+    u32 page_w = 64, page_h = 32;
+    switch (psm) {
+        case GS::PSMCT16: case GS::PSMCT16S: case GS::PSMZ16: case GS::PSMZ16S: page_h = 64; break;
+        case GS::PSMT8: page_w = 128; page_h = 64; break;
+        case GS::PSMT4: page_w = 128; page_h = 128; break;
+    }
+    u32 pages_x = std::max<u32>(1, (bw * 64 + page_w - 1) / page_w);
+    u32 pages_y = (height + page_h - 1) / page_h + (page_aligned ? 0 : 1);
+    u32 end = base_block + pages_x * pages_y * 32 + (page_aligned ? 0 : 32);
+    return {base_block, std::min<u32>(end, 16384)};
+}
+
+void GS::submit(const DrawJob& job) {
+    auto draw_inline = [&]() {  // draw every row on this thread
+        Raster r(*this, job, 1, 0);
+        r.run();
+        pixels_this_frame += r.pixels;
+    };
+    if (n_raster_ <= 1) { draw_inline(); return; }
+    const Context& c = job.ctx;
+    u32 height = ((c.scissor >> 48) & 0x7FF) + 1;
+    u32 fbw = (c.frame >> 16) & 0x3F;
+    // Memory this primitive writes, with the layout (base, width, format) that maps rows to addresses.
+    Dirty w[2];
+    int nw = 0;
+    {
+        u32 base = (c.frame & 0x1FF) * 32, psm = (c.frame >> 24) & 0x3F;
+        auto r = vram_range(base, fbw, psm, height, true);
+        w[nw++] = {r.first, r.second, base, fbw, psm};
+    }
+    if (c.test & 0x10000) {  // Z is read (and maybe written) through its own layout
+        u32 base = (c.zbuf & 0x1FF) * 32, psm = ((c.zbuf >> 24) & 0xF) | 0x30;
+        auto r = vram_range(base, fbw, psm, height, true);
+        w[nw++] = {r.first, r.second, base, fbw, psm};
+    }
+    auto overlap = [](u32 a0, u32 a1, u32 b0, u32 b1) { return a0 < b1 && b0 < a1; };
+    auto same_layout = [](const Dirty& a, const Dirty& b) {
+        // 24-bit formats share their 32-bit counterpart's layout
+        auto cls = [](u32 p) { return p == PSMCT24 ? (u32)PSMCT32 : p == PSMZ24 ? (u32)PSMZ32 : p; };
+        return a.base == b.base && a.bw == b.bw && cls(a.psm) == cls(b.psm);
+    };
+    // A primitive whose frame and Z buffer alias, or that samples its own output (feedback),
+    // can't be split by rows: draw it alone.
+    bool solo = nw == 2 && overlap(w[0].lo, w[0].hi, w[1].lo, w[1].hi);
+    std::pair<u32, u32> tr{0, 0};
+    if (job.prim & 0x10) {
+        u32 th = 1u << std::min<u32>((c.tex0 >> 30) & 15, 10);
+        tr = vram_range(c.tex0 & 0x3FFF, (c.tex0 >> 14) & 0x3F, (c.tex0 >> 20) & 0x3F, th);
+        for (int i = 0; i < nw; i++) solo |= overlap(tr.first, tr.second, w[i].lo, w[i].hi);
+    }
+    bool need_barrier = solo || dirty_.size() > 64 || reads_.size() > 64;
+    for (auto& rd : reads_) {  // write-after-read: a queued primitive may still be sampling it
+        if (need_barrier) break;
+        for (int i = 0; i < nw; i++)
+            if (overlap(w[i].lo, w[i].hi, rd.first, rd.second)) need_barrier = true;
+    }
+    for (const Dirty& d : dirty_) {
+        if (need_barrier) break;
+        if ((job.prim & 0x10) && overlap(tr.first, tr.second, d.lo, d.hi)) need_barrier = true;  // render-to-texture
+        for (int i = 0; i < nw; i++)
+            if (overlap(w[i].lo, w[i].hi, d.lo, d.hi) && !same_layout(w[i], d)) need_barrier = true;  // aliasing
+    }
+    if (need_barrier) raster_barrier();
+    if (solo) { draw_inline(); return; }
+    for (int i = 0; i < nw; i++) {  // usually every primitive in a pass uses the same buffers
+        bool dup = false;
+        for (const Dirty& d : dirty_)
+            if (d.lo == w[i].lo && d.hi == w[i].hi && same_layout(d, w[i])) { dup = true; break; }
+        if (!dup) dirty_.push_back(w[i]);
+    }
+    if (job.prim & 0x10) {
+        bool dup = false;
+        for (auto& r : reads_) if (r == tr) { dup = true; break; }
+        if (!dup) reads_.push_back(tr);
+    }
+
+    u64 h = job_head_.load(std::memory_order_relaxed);
+    for (;;) {  // wait for room (slowest thread)
+        u64 min_tail = h;
+        for (int k = 0; k < n_raster_; k++) min_tail = std::min(min_tail, job_tail_[k].load(std::memory_order_acquire));
+        if (h - min_tail < kJobRing) break;
+        std::this_thread::yield();
+    }
+    jobs_[h % kJobRing] = job;
+    job_head_.store(h + 1, std::memory_order_release);
+    if (raster_sleepers_.load(std::memory_order_acquire) > 0) {
+        std::lock_guard<std::mutex> l(raster_mu_);
+        raster_cv_.notify_all();
+    }
+}
+
+void GS::raster_barrier() {
+    if (n_raster_ > 1) {
+        u64 h = job_head_.load(std::memory_order_acquire);
+        if (h == barrier_head_) { dirty_.clear(); reads_.clear(); return; }  // nothing queued since
+        for (int k = 0; k < n_raster_; k++)
+            while (job_tail_[k].load(std::memory_order_acquire) != h) std::this_thread::yield();
+        barrier_head_ = h;
+    }
+    dirty_.clear();
+    reads_.clear();
+}
+
+void GS::raster_worker(int k) {
+    while (!raster_quit_.load(std::memory_order_acquire)) {
+        u64 t = job_tail_[k].load(std::memory_order_relaxed);
+        if (t == job_head_.load(std::memory_order_acquire)) {
+            bool got = false;
+            for (int i = 0; i < 4000 && !got; i++) got = t != job_head_.load(std::memory_order_acquire);
+            if (!got) {
+                std::unique_lock<std::mutex> l(raster_mu_);
+                raster_sleepers_++;
+                raster_cv_.wait_for(l, std::chrono::milliseconds(2), [&] {
+                    return raster_quit_.load() || t != job_head_.load(std::memory_order_acquire);
+                });
+                raster_sleepers_--;
+            }
+            continue;
+        }
+        Raster r(*this, jobs_[t % kJobRing], n_raster_, k);
+        r.run();
+        if (r.pixels) pixels_this_frame += r.pixels;
+        job_tail_[k].store(t + 1, std::memory_order_release);
+    }
+}
+
+void GS::set_raster_threads(int n) {
+    n = std::max(1, std::min(n, 16));
+    if (n == n_raster_) return;
+    sync();
+    if (n_raster_ > 1) {
+        raster_quit_ = true;
+        {
+            std::lock_guard<std::mutex> l(raster_mu_);
+            raster_cv_.notify_all();
+        }
+        for (auto& t : raster_threads_) t.join();
+        raster_threads_.clear();
+    }
+    n_raster_ = n;
+    dirty_.clear();
+    reads_.clear();
+    if (n > 1) {
+        jobs_.resize(kJobRing);
+        job_tail_.reset(new std::atomic<u64>[n]);
+        job_head_ = 0;
+        barrier_head_ = 0;
+        for (int k = 0; k < n; k++) job_tail_[k] = 0;
+        raster_quit_ = false;
+        for (int k = 0; k < n; k++) raster_threads_.emplace_back([this, k] { raster_worker(k); });
     }
 }
