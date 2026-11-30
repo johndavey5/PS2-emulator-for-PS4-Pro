@@ -3,6 +3,7 @@
 #include "iop_cpu.h"
 #include "cdvd.h"
 #include "sio2.h"
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -24,6 +25,20 @@ public:
     void set_disc(DiscImage* d) { cdvd_.set_disc(d); }
 
     IopCpu& cpu() { return cpu_; }
+    // Recompiler support: RAM pages holding compiled code are flagged; writes to them
+    // (CPU stores or DMA) call on_code_write first.
+    u8* code_pages() { return code_page_; }
+    std::function<void(u32 page)> on_code_write;
+    void ram_written(u32 phys, u32 bytes) {
+        for (u32 pg = (phys & 0x1FFFFF) >> 12; pg <= ((phys + bytes - 1) & 0x1FFFFF) >> 12 && pg < 512; pg++)
+            if (code_page_[pg]) { code_page_[pg] = 0; if (on_code_write) on_code_write(pg); }
+    }
+    static u32 jit_read8(Iop* i, u32 a) { return i->read8(a); }
+    static u32 jit_read16(Iop* i, u32 a) { return i->read16(a); }
+    static u32 jit_read32(Iop* i, u32 a) { return i->read32(a); }
+    static void jit_write8(Iop* i, u32 a, u32 v) { i->write8(a, (u8)v); }
+    static void jit_write16(Iop* i, u32 a, u32 v) { i->write16(a, (u16)v); }
+    static void jit_write32(Iop* i, u32 a, u32 v) { i->write32(a, v); }
     u8* ram() { return ram_; }
     std::string* tty = nullptr;  // receives IOP printf output when set
 
@@ -65,4 +80,5 @@ private:
     u16 spu2_regs_[0x800] = {};
     u32 misc_[64] = {};  // assorted config registers (SSBUS etc.)
     u32 cache_ctrl_ = 0;
+    u8 code_page_[512] = {};
 };

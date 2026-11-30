@@ -78,7 +78,7 @@ void App::launch(GameEntry* g) {
         return;
     }
     sys_ = std::make_unique<System>();
-    if (!sys_->ee().enable_jit(true)) LOGW("app", "JIT unavailable, using the interpreter");
+    if (!sys_->enable_jit(true)) LOGW("app", "JIT unavailable, using the interpreter");
     sys_->load_bios(rom);
     if (!sys_->insert_disc(g->path)) {
         sys_.reset();

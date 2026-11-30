@@ -36,6 +36,8 @@ public:
     // Directly loads a PS2 ELF into EE RAM and jumps to it (homebrew / tests).
     bool load_elf(const std::vector<u8>& elf, u32* entry_out = nullptr);
 
+    // Enables the EE + IOP recompilers. Returns false if JIT memory isn't available.
+    bool enable_jit(bool on) { bool a = ee_.enable_jit(on); bool b = iop_->cpu().enable_jit(iop_.get(), on); return a && b; }
     void run_frame();          // emulates one video frame
     void run_cycles(u64 ee_cycles);
 

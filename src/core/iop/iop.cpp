@@ -41,7 +41,11 @@ IOP_MEM_ACCESS(u8, read8)
 #define IOP_MEM_WRITE(T, NAME)                                                            \
     void Iop::NAME(u32 addr, T v) {                                                        \
         u32 p = iop_phys(addr);                                                            \
-        if (p < 0x00800000) { std::memcpy(ram_ + (p & 0x1FFFFF), &v, sizeof(T)); return; } \
+        if (p < 0x00800000) {                                                              \
+            if (UNLIKELY(code_page_[(p & 0x1FFFFF) >> 12])) ram_written(p, sizeof(T));     \
+            std::memcpy(ram_ + (p & 0x1FFFFF), &v, sizeof(T));                             \
+            return;                                                                        \
+        }                                                                                  \
         if (p >= 0x1F800000 && p < 0x1F800400) { std::memcpy(scratch_ + (p & 0x3FF), &v, sizeof(T)); return; } \
         if (addr == 0xFFFE0130) { cache_ctrl_ = v; return; }                               \
         if (p >= 0x1FC00000 && p < 0x20000000) return;                                     \
@@ -187,6 +191,7 @@ void Iop::dma_start(int c) {
     u32 words = (d.bcr & 0xFFFF) * ((d.bcr >> 16) ? (d.bcr >> 16) : 1);
     switch (c) {
         case 3: {  // CDVD
+            ram_written(d.madr, words * 4);
             u32 n = cdvd_.dma_read(ram_ + (d.madr & 0x1FFFFF), words * 4);
             d.madr += n;
             dma_complete(c);
@@ -200,6 +205,7 @@ void Iop::dma_start(int c) {
             break;
         }
         case 12: {  // SIO2 out
+            ram_written(d.madr, words * 4);
             for (u32 i = 0; i < words * 4; i++) ram_[(d.madr + i) & 0x1FFFFF] = sio2_.read_fifo();
             dma_complete(c);
             break;
@@ -244,6 +250,7 @@ void Iop::run_sif(int c) {
         if (sif_.sif1.size() < 4 + words) return;  // wait for the rest
         for (int i = 0; i < 4; i++) sif_.sif1.pop_front();
         u32 addr = h0 & 0xFFFFFF;
+        if (words) ram_written(addr, words * 4);
         for (u32 i = 0; i < words; i++) {
             u32 w = sif_.sif1.front();
             sif_.sif1.pop_front();

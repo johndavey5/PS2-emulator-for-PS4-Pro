@@ -2,6 +2,9 @@
 #include "common/types.h"
 #include <functional>
 
+class IopJit;
+class Iop;
+
 class IopBus {
 public:
     virtual ~IopBus() = default;
@@ -22,6 +25,10 @@ public:
     void set_irq(bool level) { irq_ = level; }
     void raise_exception(u32 code);
     void set_pc(u32 a) { pc = a; next_pc = a + 4; branch_pending_ = false; }
+    // Enables the x86-64 recompiler (needs the owning Iop for fast RAM access).
+    bool enable_jit(Iop* owner, bool on);
+    bool jit_enabled() const { return jit_ != nullptr; }
+    ~IopCpu();
 
     std::function<void(IopCpu&)> on_pc_hook;
     u32 hook_pc = 0xFFFFFFFF;
@@ -33,6 +40,8 @@ public:
     u64 cycles = 0;
 
 private:
+    friend class IopJit;
+    friend struct IopJitAccess;
     void step();
     void execute(u32 op);
     void branch(bool cond, u32 target) {
@@ -55,4 +64,5 @@ private:
     bool irq_ = false;
     int load_reg_ = 0, next_load_reg_ = 0;
     u32 load_val_ = 0, next_load_val_ = 0;
+    IopJit* jit_ = nullptr;
 };

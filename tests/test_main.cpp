@@ -204,6 +204,105 @@ static void test_iop_cpu() {
     for (size_t i = 0; i < exp.size(); i++) CHECK_EQ(iop.read32(0x00100000 + i * 4), exp[i]);
 }
 
+static void load_iop_elf(Iop& iop, const std::vector<u8>& elf) {
+    auto r32 = [&](size_t o) { u32 v; std::memcpy(&v, &elf[o], 4); return v; };
+    u32 entry = r32(24), phoff = r32(28);
+    u16 phnum; std::memcpy(&phnum, &elf[44], 2);
+    for (int i = 0; i < phnum; i++) {
+        size_t ph = phoff + i * 32;
+        if (r32(ph) != 1) continue;
+        u32 off = r32(ph + 4), va = r32(ph + 8), fsz = r32(ph + 16), msz = r32(ph + 20);
+        for (u32 b = 0; b < msz; b++) iop.write8(va + b, b < fsz ? elf[off + b] : 0);
+    }
+    iop.cpu().set_pc(entry);
+    iop.cpu().cop0[12] = 0;
+}
+
+static void test_iop_jit_program() {
+    std::printf("IOP JIT (compiled C program)\n");
+    std::vector<u8> elf;
+    if (!fs::read_file(g_data_dir + "/cputest_iop.elf", elf)) { g_failed++; return; }
+    auto sys = std::make_unique<System>();
+    Iop& iop = sys->iop();
+    CHECK_EQ(iop.cpu().enable_jit(&iop, true), true);
+    load_iop_elf(iop, elf);
+    u32 done = 0;
+    for (int i = 0; i < 2000 && !done; i++) { iop.cpu().run(10000); done = iop.read32(0x000FFFF0); }
+    auto exp = expected_cputest();
+    CHECK_EQ(done, (u32)exp.size());
+    for (size_t i = 0; i < exp.size(); i++) CHECK_EQ(iop.read32(0x00100000 + i * 4), exp[i]);
+}
+
+static void test_iop_jit_fuzz() {
+    std::printf("IOP JIT vs interpreter (random programs)\n");
+    u32 seed = 777;
+    auto rnd = [&]() { seed = seed * 1103515245u + 12345u; return (seed >> 8) & 0xFFFFFF; };
+    int mismatches = 0;
+    for (int prog = 0; prog < 600 && mismatches < 3; prog++) {
+        std::vector<u32> code;
+        auto R = [&]() { u32 r = rnd() % 32; return r == 30 ? 29u : r; };
+        auto Rnz = [&]() { u32 r = 1 + rnd() % 31; return r == 30 ? 29u : r; };
+        for (int i = 0; i < 250; i++) {
+            u32 k = rnd() % 40, rs = R(), rt = R(), rd = Rnz(), sa = rnd() % 32, imm = rnd() & 0xFFFF, op;
+            if (k < 14) {
+                static const u32 f[] = {0x00, 0x02, 0x03, 0x04, 0x06, 0x07, 0x10, 0x12, 0x11, 0x13, 0x21, 0x23, 0x24,
+                                        0x25, 0x26, 0x27, 0x2A, 0x2B, 0x18, 0x19, 0x1A, 0x1B};
+                op = (rs << 21) | (rt << 16) | (rd << 11) | (sa << 6) | f[rnd() % (sizeof(f) / 4)];
+            } else if (k < 22) {
+                static const u32 o[] = {0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
+                op = (o[rnd() % 7] << 26) | (rs << 21) | (Rnz() << 16) | imm;
+            } else if (k < 32) {  // loads/stores off r30, deliberately creating load-use hazards
+                static const u32 o[] = {0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2B, 0x22, 0x26};
+                u32 opc = o[rnd() % 10];
+                u32 size = (opc == 0x23 || opc == 0x2B) ? 4 : (opc == 0x21 || opc == 0x25 || opc == 0x29) ? 2 : 1;
+                u32 off = (rnd() % 256) & ~(size - 1);
+                op = (opc << 26) | (30u << 21) | ((opc >= 0x28 ? R() : Rnz()) << 16) | off;
+            } else if (k < 36 && i < 240) {
+                static const u32 o[] = {0x04, 0x05, 0x06, 0x07};
+                op = (o[rnd() % 4] << 26) | (rs << 21) | (rt << 16) | (1 + rnd() % 8);
+                code.push_back(op);
+                i++;
+                op = (0x09u << 26) | (rs << 21) | (Rnz() << 16) | (imm & 0xFF);
+            } else {
+                op = (0x09u << 26) | (rs << 21) | (Rnz() << 16) | imm;
+            }
+            code.push_back(op);
+        }
+        code.push_back(0x1000FFFF);
+        code.push_back(0);
+        auto run = [&](bool jit, std::vector<u32>& regs, std::vector<u8>& data) {
+            auto sys = std::make_unique<System>();
+            Iop& iop = sys->iop();
+            if (jit) iop.cpu().enable_jit(&iop, true);
+            for (size_t i = 0; i < code.size(); i++) iop.write32(0x00010000 + i * 4, code[i]);
+            u32 s2 = prog * 31337u;
+            for (int r = 1; r < 32; r++) { s2 = s2 * 1103515245u + 12345u; iop.cpu().gpr[r] = s2; }
+            iop.cpu().gpr[30] = 0x00080000;
+            for (int i = 0; i < 512; i++) iop.write8(0x00080000 + i, (u8)(i * 13 + prog));
+            iop.cpu().cop0[12] = 0;
+            iop.cpu().set_pc(0x00010000);
+            for (int i = 0; i < 20; i++) iop.cpu().run(1000);
+            regs.assign(iop.cpu().gpr, iop.cpu().gpr + 32);
+            regs.push_back(iop.cpu().hi);
+            regs.push_back(iop.cpu().lo);
+            data.assign(512, 0);
+            for (int i = 0; i < 512; i++) data[i] = iop.read8(0x00080000 + i);
+        };
+        std::vector<u32> ri, rj;
+        std::vector<u8> di, dj;
+        run(false, ri, di);
+        run(true, rj, dj);
+        if (ri != rj || di != dj) {
+            mismatches++;
+            std::printf("  program %d mismatch\n", prog);
+            for (size_t k = 0; k < ri.size(); k++)
+                if (ri[k] != rj[k]) std::printf("    reg %zu: interp %08x jit %08x\n", k, ri[k], rj[k]);
+            if (di != dj) std::printf("    memory differs\n");
+        }
+    }
+    CHECK_EQ(mismatches, 0);
+}
+
 static void test_gs() {
     std::printf("GS: swizzle round trip, sprite, triangle, texture\n");
     Intc intc;
@@ -318,7 +417,7 @@ static void test_file_copier() {
     std::vector<u8> back;
     CHECK_EQ(fs::read_file(dir + "/dst/bios.bin", back) && back == rom, true);
     CHECK_EQ(fs::exists(dir + "/dst/bios.bin.part"), false);
-    std::system(("rm -rf " + dir).c_str());
+    (void)!std::system(("rm -rf " + dir).c_str());
 }
 
 static void test_vu() {
@@ -353,6 +452,8 @@ int main(int argc, char** argv) {
     test_ee_jit_program();
     test_ee_jit_fuzz();
     test_iop_cpu();
+    test_iop_jit_program();
+    test_iop_jit_fuzz();
     test_gs();
     test_bios_scanner();
     test_vu();

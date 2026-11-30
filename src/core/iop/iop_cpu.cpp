@@ -1,5 +1,6 @@
 #include "iop_cpu.h"
 #include "common/log.h"
+#include "iop_jit.h"
 
 #define RS ((op >> 21) & 31)
 #define RT ((op >> 16) & 31)
@@ -7,6 +8,16 @@
 #define SA ((op >> 6) & 31)
 #define IMM ((s32)(s16)(op & 0xFFFF))
 #define UIMM (op & 0xFFFF)
+
+IopCpu::~IopCpu() { delete jit_; }
+
+bool IopCpu::enable_jit(Iop* owner, bool on) {
+    if (!on) { delete jit_; jit_ = nullptr; return true; }
+    if (jit_) return true;
+    jit_ = new IopJit(*this, *owner);
+    if (!jit_->ok()) { delete jit_; jit_ = nullptr; return false; }
+    return true;
+}
 
 void IopCpu::reset() {
     std::memset(gpr, 0, sizeof(gpr));
@@ -31,6 +42,11 @@ void IopCpu::raise_exception(u32 code) {
 }
 
 int IopCpu::run(int budget) {
+    if (jit_) {
+        int done = jit_->run(budget);
+        cycles += done;
+        return done;
+    }
     int n = 0;
     while (n < budget) {
         // Hardware interrupt line feeds Cause.IP2

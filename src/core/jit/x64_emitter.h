@@ -87,6 +87,8 @@ public:
     void shift32_imm(Shift op, Reg r, u8 n) { rex(false, 0, 0, r); b(0xC1); b((u8)(0xC0 | (op << 3) | (r & 7))); b(n); }
     void shift64_cl(Shift op, Reg r) { rex(true, 0, 0, r); b(0xD3); b((u8)(0xC0 | (op << 3) | (r & 7))); }
     void shift32_cl(Shift op, Reg r) { rex(false, 0, 0, r); b(0xD3); b((u8)(0xC0 | (op << 3) | (r & 7))); }
+    void test32_mem_imm(Reg base, s32 disp, u32 imm) { rex(false, 0, 0, base); b(0xF7); mem(0, base, disp); d(imm); }
+    void movzx8_load(Reg dst, Reg base, s32 disp) { rex(false, dst, 0, base); b(0x0F); b(0xB6); mem(dst, base, disp); }
     void not64(Reg r) { rex(true, 0, 0, r); b(0xF7); b((u8)(0xD0 | (r & 7))); }
     void test64(Reg a, Reg c) { rex(true, c, 0, a); b(0x85); b((u8)(0xC0 | ((c & 7) << 3) | (a & 7))); }
     void test32(Reg a, Reg c) { rex(false, c, 0, a); b(0x85); b((u8)(0xC0 | ((c & 7) << 3) | (a & 7))); }

@@ -5,7 +5,7 @@
 
 // Clock rates
 static constexpr u64 kEEClock = 294912000;
-static constexpr int kSliceCycles = 256;  // EE cycles per scheduler slice
+static constexpr int kSliceCycles = 1024;  // EE cycles per scheduler slice (~3.5 us)
 
 System::System()
     : timers_(intc_),
