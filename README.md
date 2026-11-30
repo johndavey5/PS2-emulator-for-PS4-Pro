@@ -10,15 +10,15 @@ It opens a console-style **game library**. Put your PS2 BIOS dump and your PS2 g
 folders, and the app detects them on launch, names each game and **downloads its cover art
 automatically**. Pick a game with ✕ to boot it.
 
-> **Status: early development (v0.01).** The library browser, the BIOS/ISO detection and the
+> **Status: early development (v0.02).** The library browser, the BIOS/ISO detection and the
 > cover art work. The emulator core has every major PS2 component implemented and unit-tested,
-> but it has **not yet booted a commercial game**, and the interpreter is not yet fast enough
-> for full speed on PS4. See [Roadmap](#roadmap).
+> and the main CPU now has an x86-64 JIT recompiler, but it has **not yet booted a commercial
+> game**. See [Roadmap](#roadmap).
 
 ## Download
 
-**PS4 package:** [`release/PS2EMU-v0.01.pkg`](release/PS2EMU-v0.01.pkg)
-(SHA-256 in [`release/PS2EMU-v0.01.pkg.sha256`](release/PS2EMU-v0.01.pkg.sha256)). Installation
+**PS4 package:** [`release/PS2EMU-v0.02.pkg`](release/PS2EMU-v0.02.pkg)
+(SHA-256 in [`release/PS2EMU-v0.02.pkg.sha256`](release/PS2EMU-v0.02.pkg.sha256)). Installation
 steps are [below](#installing-on-ps4--ps4-pro).
 
 ## Screenshots
@@ -55,6 +55,10 @@ community `xlenore/ps2-covers` collection.)*
 - Only **PS2 game ISOs** (`.iso` with a PS2 `SYSTEM.CNF`/`BOOT2`) are listed. PS1 discs and other
   files are skipped.
 - Fast boot (skips the BIOS menu and starts the game directly).
+- **x86-64 JIT recompiler** for the Emotion Engine. On the EE alone it runs **6.4× faster** than
+  the interpreter (about 1,150 PS2 MIPS on a desktop CPU, against the PS2's 295). It is checked by
+  differential testing against the interpreter on 1,000 random programs. On PS4 it uses the
+  kernel's JIT shared memory and falls back to the interpreter if that isn't available.
 
 ## Folder layout
 
@@ -72,7 +76,7 @@ or a USB drive. You must dump the BIOS from your own PS2. It is not included.
 ## Installing on PS4 / PS4 Pro
 
 1. You need a jailbroken console with a homebrew enabler (e.g. GoldHEN).
-2. Copy [`release/PS2EMU-v0.01.pkg`](release/PS2EMU-v0.01.pkg) to a USB drive (or your PKG sender) and
+2. Copy [`release/PS2EMU-v0.02.pkg`](release/PS2EMU-v0.02.pkg) to a USB drive (or your PKG sender) and
    install it with GoldHEN's Package Installer / Debug Settings → Package Installer.
 3. Launch **PS2EMU** once so it creates `/data/ps2emu/...`, then copy your BIOS and ISOs over.
 4. Press TRIANGLE in the library to rescan.
@@ -121,7 +125,8 @@ cmake -S . -B build -G Ninja && ninja -C build
 ```
 src/
   core/            emulation (platform independent)
-    ee/            Emotion Engine: R5900 interpreter, 128-bit MMI, COP0, PS2 FPU
+    ee/            Emotion Engine: R5900 interpreter + x86-64 JIT, 128-bit MMI, COP0, PS2 FPU
+    jit/           x86-64 code emitter, executable memory (PS4 JIT shared memory)
     vu/            Vector Units VU0/VU1 (macro + micro mode)
     gs/            Graphics Synthesizer: swizzled VRAM, transfers, CLUT, software rasterizer
     iop/           I/O processor: R3000A, DMA, timers, CDVD drive, SIO2 + DualShock 2
@@ -139,10 +144,9 @@ What's needed to actually run games at full speed on PS4 Pro, roughly in order:
 
 1. **BIOS boot bring-up** – boot a real BIOS dump to the browser and fix what breaks (CDVD, SIF
    RPC, IOP module loading). This needs testing against a real BIOS.
-2. **EE + VU dynamic recompiler (x86-64 JIT)**. The interpreter runs at about 58% of PS2 speed on
-   a fast desktop CPU, so likely 20–25% on the PS4 Pro's 2.1 GHz Jaguar cores. A JIT is needed
-   for full speed. (On PS4, JIT memory needs the kernel's JIT shared-memory API, which GoldHEN
-   exposes.)
+2. **Recompiler, part 2**: the EE JIT is done (v0.02). Next are native FPU/MMI translation,
+   block linking, an IOP JIT, and a VU1 recompiler. Then testing on PS4 hardware (the JIT memory
+   API is resolved at runtime and is untested on a console).
 3. **GPU renderer** for the GS (GNM/Vulkan-style on PS4) instead of the software rasterizer,
    with upscaling.
 4. **SPU2 audio** (currently stubbed), **memory cards** (currently reported as absent), IPU (FMV
