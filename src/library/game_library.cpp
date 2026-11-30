@@ -82,7 +82,10 @@ static bool is_disc_ext(const std::string& ext) { return ext == "iso"; }
 void GameLibrary::rescan() {
     auto bios = scan_bios_dir(paths_.bios);
     std::vector<std::unique_ptr<GameEntry>> games;
-    for (auto& f : fs::list_files(paths_.isos)) {
+    std::vector<std::string> files = fs::list_files(paths_.isos);
+    for (auto& dir : paths_.extra_isos)
+        for (auto& f : fs::list_files(dir)) files.push_back(f);
+    for (auto& f : files) {
         if (!is_disc_ext(fs::extension_lower(f))) continue;
         auto g = std::make_unique<GameEntry>();
         g->path = f;

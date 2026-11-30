@@ -11,7 +11,7 @@ class System;
 // The main application: game library browser + emulator host.
 class App {
 public:
-    explicit App(const std::string& data_root);
+    explicit App(const std::string& data_root, const std::vector<std::string>& extra_iso_dirs = {});
     ~App();
     // Advances one display frame: handles input, runs emulation, draws into the canvas.
     void frame(const InputState& in, Canvas& canvas);

@@ -15,6 +15,7 @@ struct AppPaths {
     std::string isos;    // <root>/isos   - put PS2 game ISOs (.iso) here
     std::string covers;  // <root>/covers - downloaded cover art cache
     std::string config;  // <root>/config
+    std::vector<std::string> extra_isos;  // additional ISO folders (e.g. USB drives), scanned if present
     static AppPaths from_root(const std::string& root);
     void create_all() const;
 };

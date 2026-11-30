@@ -14,7 +14,13 @@ static u64 now_ms() {
                std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-App::App(const std::string& root) : lib_(AppPaths::from_root(root)) {
+static AppPaths make_paths(const std::string& root, const std::vector<std::string>& extra) {
+    AppPaths p = AppPaths::from_root(root);
+    p.extra_isos = extra;
+    return p;
+}
+
+App::App(const std::string& root, const std::vector<std::string>& extra) : lib_(make_paths(root, extra)) {
     load_settings();
     lib_.load_title_db();
     lib_.rescan();
