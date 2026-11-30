@@ -1,0 +1,57 @@
+# Publishes a GitHub Release whenever a new PS4 package is committed to release/.
+# release/PS2EMU-v0.05.pkg -> release "v0.05" with the .pkg and its .sha256 attached.
+name: Publish PS4 PKG release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "release/*.pkg"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the newest package
+        id: pkg
+        run: |
+          pkg=$(ls release/PS2EMU-v*.pkg | sort -V | tail -n 1)
+          version=$(basename "$pkg" .pkg | sed 's/^PS2EMU-//')
+          echo "file=$pkg" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Found $pkg ($version)"
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PKG: ${{ steps.pkg.outputs.file }}
+          VERSION: ${{ steps.pkg.outputs.version }}
+        run: |
+          files="$PKG"
+          [ -f "$PKG.sha256" ] && files="$files $PKG.sha256"
+          if gh release view "$VERSION" > /dev/null 2>&1; then
+            gh release upload "$VERSION" $files --clobber
+          else
+            cat > notes.md <<NOTES
+          PS4 package for PS2EMU **$VERSION** (early development build).
+
+          **Install:** jailbroken PS4 / PS4 Pro with GoldHEN → install \`$(basename "$PKG")\` with the
+          Package Installer → launch once → press **R1** in the library to copy your PS2 BIOS and
+          game ISOs from a USB drive (exFAT), or copy them to \`/data/ps2emu/bios\` and \`/data/ps2emu/isos\`.
+
+          **Status:** the game library, BIOS/ISO detection, cover art and the USB file manager work.
+          Commercial games do not boot yet. See the README for the full status and roadmap.
+          NOTES
+            sed -i 's/^          //' notes.md
+            gh release create "$VERSION" $files \
+              --title "PS2EMU $VERSION" \
+              --notes-file notes.md \
+              --prerelease \
+              --target "$GITHUB_SHA"
+          fi
