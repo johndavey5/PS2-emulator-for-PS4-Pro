@@ -210,6 +210,7 @@ void Dmac::transfer(int c) {
             }
             while (ch.qwc > 0) {
                 if (sif_.sif0.size() < 4) return;
+                bus_.dma_write_notify(ch.madr, 16);
                 u128* p = qw_ptr(ch.madr, false);
                 for (int i = 0; i < 4; i++) {
                     u32 w = sif_.sif0.front();
@@ -224,6 +225,7 @@ void Dmac::transfer(int c) {
     if (c == SPR_FROM) {
         auto copy_block = [&]() {
             while (ch.qwc > 0) {
+                bus_.dma_write_notify(ch.madr, 16);
                 u128* p = qw_ptr(ch.madr, false);
                 if (p) std::memcpy(p, bus_.scratchpad() + (ch.sadr & 0x3FF0), 16);
                 ch.sadr = (ch.sadr + 16) & 0x3FF0;

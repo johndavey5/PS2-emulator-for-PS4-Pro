@@ -1,6 +1,7 @@
 #include "memory.h"
 #include "hardware.h"
 #include "common/log.h"
+#include <algorithm>
 
 EEBus::EEBus()
     : ram_(new u8[kRamSize]()),
@@ -75,8 +76,49 @@ T EEBus::read_slow(u32 vaddr) {
     return 0;
 }
 
+static const u32 kRamAliases[5] = {0x00000000u, 0x20000000u, 0x30000000u, 0x80000000u, 0xA0000000u};
+
+void EEBus::protect_code_page(u32 page) {
+    if (page >= kRamSize / 4096 || code_page_[page]) return;
+    code_page_[page] = 1;
+    for (u32 base : kRamAliases) wpages_[(base >> 12) + page] = nullptr;
+}
+
+void EEBus::unprotect_code_page(u32 page) {
+    if (page >= kRamSize / 4096 || !code_page_[page]) return;
+    code_page_[page] = 0;
+    for (u32 base : kRamAliases) wpages_[(base >> 12) + page] = ram_.get() + page * 4096;
+}
+
+void EEBus::dma_write_notify(u32 paddr, u32 bytes) {
+    if (paddr & 0x80000000) return;  // scratchpad (SPR bit)
+    paddr &= 0x1FFFFFFF;
+    if (paddr >= kRamSize || bytes == 0) return;
+    u32 last = std::min<u32>(paddr + bytes - 1, kRamSize - 1);
+    for (u32 pg = paddr >> 12; pg <= (last >> 12); pg++) {
+        if (code_page_[pg]) {
+            if (on_code_write) on_code_write(pg);
+            unprotect_code_page(pg);
+        }
+    }
+}
+
+// Returns true if the address was a protected code page (now unprotected).
+bool EEBus::handle_code_write(u32 vaddr) {
+    if (rpages_[vaddr >> 12] == nullptr) return false;
+    u32 p = virt_to_phys(vaddr);
+    if (p >= kRamSize || !code_page_[p >> 12]) return false;
+    if (on_code_write) on_code_write(p >> 12);
+    unprotect_code_page(p >> 12);
+    return true;
+}
+
 template <typename T>
 void EEBus::write_slow(u32 vaddr, T value) {
+    if (handle_code_write(vaddr)) {
+        write<T>(vaddr, value);
+        return;
+    }
     u32 p = virt_to_phys(vaddr);
     if (hw_) {
         if constexpr (sizeof(T) == 8) hw_->ee_write64(p, value);
@@ -112,6 +154,10 @@ void EEBus::write128(u32 vaddr, const u128& v) {
     u8* page = wpages_[vaddr >> 12];
     if (LIKELY(page)) {
         std::memcpy(page + (vaddr & 0xFFF), &v, 16);
+        return;
+    }
+    if (handle_code_write(vaddr)) {
+        write128(vaddr, v);
         return;
     }
     if (hw_) hw_->ee_write128(virt_to_phys(vaddr), v);

@@ -4,6 +4,7 @@
 #include <functional>
 
 class VU;
+class EEJit;
 
 // Sony/Toshiba R5900 "Emotion Engine" core: MIPS III + 128-bit MMI, COP0, PS2 FPU (COP1).
 class EECpu {
@@ -47,9 +48,15 @@ public:
     u64 cycles = 0;
 
     void raise_exception(u32 code);
+    // Enables the x86-64 recompiler (falls back to the interpreter if unavailable).
+    bool enable_jit(bool on);
+    bool jit_enabled() const { return jit_ != nullptr; }
+    ~EECpu();
     void set_pc(u32 addr) { pc = addr; next_pc = addr + 4; branch_pending_ = false; }
 
 private:
+    friend class EEJit;
+    friend struct EEJitAccess;
     void execute(u32 op);
     void op_special(u32 op);
     void op_regimm(u32 op);
@@ -91,4 +98,5 @@ private:
     bool branch_pending_ = false;
     bool in_delay_ = false;
     bool int0_ = false, int1_ = false;
+    EEJit* jit_ = nullptr;
 };

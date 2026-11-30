@@ -77,6 +77,7 @@ void App::launch(GameEntry* g) {
         return;
     }
     sys_ = std::make_unique<System>();
+    if (!sys_->ee().enable_jit(true)) LOGW("app", "JIT unavailable, using the interpreter");
     sys_->load_bios(rom);
     if (!sys_->insert_disc(g->path)) {
         sys_.reset();
@@ -298,7 +299,7 @@ void App::draw_game(Canvas& c) {
         c.text(40, 40, "Booting...", 3, kDim);
     }
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.1f FPS", fps_);
+    std::snprintf(buf, sizeof(buf), "%.1f FPS  %s", fps_, sys_ && sys_->ee().jit_enabled() ? "JIT" : "INTERP");
     c.text(8, 8, buf, 1, rgb(120, 255, 120));
 }
 

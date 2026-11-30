@@ -67,6 +67,113 @@ static void test_ee_cpu() {
     for (size_t i = 0; i < exp.size(); i++) CHECK_EQ(sys->bus().read<u32>(0x00100000 + i * 4), exp[i]);
 }
 
+static void test_ee_jit_program() {
+    std::printf("EE JIT (compiled C program)\n");
+    std::vector<u8> elf;
+    if (!fs::read_file(g_data_dir + "/cputest_ee.elf", elf)) { g_failed++; return; }
+    auto sys = std::make_unique<System>();
+    CHECK_EQ(sys->ee().enable_jit(true), true);
+    CHECK_EQ(sys->load_elf(elf), true);
+    sys->ee().cop0[EECpu::C0_STATUS] = 0;
+    u32 done = 0;
+    for (int i = 0; i < 2000 && !done; i++) {
+        sys->ee().run(10000);
+        done = sys->bus().read<u32>(0x000FFFF0);
+    }
+    auto exp = expected_cputest();
+    CHECK_EQ(done, (u32)exp.size());
+    for (size_t i = 0; i < exp.size(); i++) CHECK_EQ(sys->bus().read<u32>(0x00100000 + i * 4), exp[i]);
+}
+
+// Differential test: random instruction sequences must behave identically under the
+// interpreter and the recompiler.
+static void test_ee_jit_fuzz() {
+    std::printf("EE JIT vs interpreter (random programs)\n");
+    u32 seed = 12345;
+    auto rnd = [&]() { seed = seed * 1103515245u + 12345u; return (seed >> 8) & 0xFFFFFF; };
+    int mismatches = 0;
+    const int kPrograms = 1000, kLen = 300;
+    for (int prog = 0; prog < kPrograms && mismatches < 3; prog++) {
+        std::vector<u32> code;
+        auto R = [&]() { return (u32)(rnd() % 32); };
+        auto Rnz = [&]() { return (u32)(1 + rnd() % 31); };
+        for (int i = 0; i < kLen; i++) {
+            u32 rs = R(), rt = R(), rd = Rnz(), sa = rnd() % 32, imm = rnd() & 0xFFFF;
+            u32 k = rnd() % 40;
+            u32 op;
+            if (k < 14) {  // SPECIAL ALU / shifts
+                static const u32 f[] = {0x00, 0x02, 0x03, 0x04, 0x06, 0x07, 0x0A, 0x0B, 0x10, 0x12, 0x14, 0x16, 0x17,
+                                        0x21, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2A, 0x2B, 0x2D, 0x2F, 0x38, 0x3A, 0x3B,
+                                        0x3C, 0x3E, 0x3F, 0x18, 0x19, 0x1A, 0x1B, 0x11, 0x13};
+                op = (rs << 21) | (rt << 16) | (rd << 11) | (sa << 6) | f[rnd() % (sizeof(f) / 4)];
+            } else if (k < 22) {  // immediates
+                static const u32 o[] = {0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x19};
+                op = (o[rnd() % 8] << 26) | (rs << 21) | (Rnz() << 16) | imm;
+            } else if (k < 30) {  // loads/stores relative to r30 (points at a data area)
+                static const u32 o[] = {0x20, 0x21, 0x23, 0x24, 0x25, 0x27, 0x37, 0x28, 0x29, 0x2B, 0x3F};
+                u32 opc = o[rnd() % 11];
+                u32 size = (opc == 0x37 || opc == 0x3F) ? 8 : (opc == 0x21 || opc == 0x25 || opc == 0x29) ? 2 :
+                           (opc == 0x20 || opc == 0x24 || opc == 0x28) ? 1 : 4;
+                u32 off = (rnd() % 256) & ~(size - 1);
+                u32 t = (opc >= 0x28) ? R() : Rnz();
+                if (t == 30) t = 29;
+                op = (opc << 26) | (30u << 21) | (t << 16) | off;
+            } else if (k < 34 && i < kLen - 10) {  // forward branches (incl. likely), delay slot follows
+                static const u32 o[] = {0x04, 0x05, 0x06, 0x07, 0x14, 0x15, 0x16, 0x17};
+                u32 dist = 1 + rnd() % 8;
+                op = (o[rnd() % 8] << 26) | (rs << 21) | (rt << 16) | dist;
+                code.push_back(op);
+                i++;
+                op = (0x09u << 26) | (rs << 21) | (Rnz() << 16) | (imm & 0xFF);  // ADDIU in delay slot
+            } else if (k < 36) {  // MMI fallback ops: PADDW, PAND, PEXTLW, MULT1, MADD
+                static const u32 mmi[] = {(0x1Cu << 26) | (0x00 << 6) | 0x08, (0x1Cu << 26) | (0x12 << 6) | 0x09,
+                                          (0x1Cu << 26) | (0x12 << 6) | 0x08, (0x1Cu << 26) | 0x18, (0x1Cu << 26) | 0x00};
+                op = mmi[rnd() % 5] | (rs << 21) | (rt << 16) | (rd << 11);
+            } else {
+                op = (0x09u << 26) | (rs << 21) | (Rnz() << 16) | imm;
+                if (((op >> 16) & 31) == 30) op &= ~(30u << 16);
+            }
+            // never clobber the data pointer r30
+            if (((op >> 26) == 0 || (op >> 26) == 0x1C) && ((op >> 11) & 31) == 30) op &= ~(31u << 11), op |= 1u << 11;
+            if (((op >> 26) >= 0x09 && (op >> 26) <= 0x19) && ((op >> 16) & 31) == 30) op &= ~(31u << 16), op |= 2u << 16;
+            code.push_back(op);
+        }
+        code.push_back(0x1000FFFF);  // b .
+        code.push_back(0);
+
+        auto run = [&](bool jit, std::vector<u64>& regs, std::vector<u8>& data) {
+            auto sys = std::make_unique<System>();
+            if (jit) sys->ee().enable_jit(true);
+            for (size_t i = 0; i < code.size(); i++) sys->bus().write<u32>(0x00010000 + i * 4, code[i]);
+            u32 s2 = (u32)prog * 7919u;
+            for (int r = 1; r < 32; r++) { s2 = s2 * 1103515245u + 12345u; sys->ee().gpr[r].d[0] = ((u64)s2 << 32) | (s2 * 2654435761u); }
+            sys->ee().gpr[30].d[0] = 0x00200000;
+            for (int i = 0; i < 512; i++) sys->bus().write<u8>(0x00200000 + i, (u8)(i * 37 + prog));
+            sys->ee().cop0[EECpu::C0_STATUS] = 0;
+            sys->ee().set_pc(0x00010000);
+            for (int i = 0; i < 20; i++) sys->ee().run(1000);
+            regs.clear();
+            for (int r = 0; r < 32; r++) { regs.push_back(sys->ee().gpr[r].d[0]); regs.push_back(sys->ee().gpr[r].d[1]); }
+            regs.push_back(sys->ee().hi.d[0]); regs.push_back(sys->ee().lo.d[0]);
+            regs.push_back(sys->ee().hi.d[1]); regs.push_back(sys->ee().lo.d[1]);
+            data.assign(512, 0);
+            for (int i = 0; i < 512; i++) data[i] = sys->bus().read<u8>(0x00200000 + i);
+        };
+        std::vector<u64> ri, rj;
+        std::vector<u8> di, dj;
+        run(false, ri, di);
+        run(true, rj, dj);
+        if (ri != rj || di != dj) {
+            mismatches++;
+            std::printf("  program %d mismatch\n", prog);
+            for (size_t k = 0; k < ri.size(); k++)
+                if (ri[k] != rj[k]) std::printf("    slot %zu: interp %016llx jit %016llx\n", k, (unsigned long long)ri[k], (unsigned long long)rj[k]);
+            if (di != dj) std::printf("    memory differs\n");
+        }
+    }
+    CHECK_EQ(mismatches, 0);
+}
+
 static void test_iop_cpu() {
     std::printf("IOP CPU (compiled C program)\n");
     std::vector<u8> elf;
@@ -210,6 +317,8 @@ int main(int argc, char** argv) {
     plog::set_level(plog::Level::Warn);
     g_data_dir = argc > 1 ? argv[1] : "mips";
     test_ee_cpu();
+    test_ee_jit_program();
+    test_ee_jit_fuzz();
     test_iop_cpu();
     test_gs();
     test_bios_scanner();

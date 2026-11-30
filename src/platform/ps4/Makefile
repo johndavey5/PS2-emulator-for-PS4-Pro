@@ -2,7 +2,7 @@
 #   export OO_PS4_TOOLCHAIN=/path/to/PS4Toolchain
 #   make -C src/platform/ps4            -> builds IV0000-PS2E00001_00-PS2EMULATOR00000.pkg
 TITLE       := PS2EMU
-VERSION     := 0.01
+VERSION     := 0.02
 TITLE_ID    := PS2E00001
 CONTENT_ID  := IV0000-PS2E00001_00-PS2EMULATOR00000
 
@@ -23,7 +23,7 @@ vpath %.cpp $(sort $(dir $(SRCS)))
 
 CXXFLAGS    := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -std=gnu++17 -march=btver2 \
                -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include -isystem $(TOOLCHAIN)/include/c++/v1 \
-               -I$(ROOT)/src -I$(ROOT)/third_party -Wno-unused-command-line-argument -c
+               -I$(ROOT)/src -I$(ROOT)/third_party -D__PS4__ -Wno-unused-command-line-argument -c
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 
 UNAME_S     := $(shell uname -s)

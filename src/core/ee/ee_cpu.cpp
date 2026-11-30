@@ -1,5 +1,6 @@
 #include "ee_cpu.h"
 #include "core/vu/vu.h"
+#include "ee_jit.h"
 #include "common/log.h"
 #include <cfloat>
 #include <cmath>
@@ -14,6 +15,16 @@
 static FORCE_INLINE u64 sext32(u32 v) { return (u64)(s64)(s32)v; }
 
 EECpu::EECpu(EEBus& bus) : bus_(bus) { reset(); }
+
+EECpu::~EECpu() { delete jit_; }
+
+bool EECpu::enable_jit(bool on) {
+    if (!on) { delete jit_; jit_ = nullptr; return true; }
+    if (jit_) return true;
+    jit_ = new EEJit(*this, bus_);
+    if (!jit_->ok()) { delete jit_; jit_ = nullptr; return false; }
+    return true;
+}
 
 void EECpu::reset() {
     for (auto& r : gpr) r = u128();
@@ -65,9 +76,13 @@ void EECpu::check_interrupts() {
 int EECpu::run(int budget) {
     int executed = 0;
     check_interrupts();
-    while (executed < budget) {
-        step();
-        executed++;
+    if (jit_) {
+        executed = jit_->run(budget);
+    } else {
+        while (executed < budget) {
+            step();
+            executed++;
+        }
     }
     // COUNT ticks at the CPU clock; COMPARE match raises IP7.
     u32 before = cop0[C0_COUNT];
