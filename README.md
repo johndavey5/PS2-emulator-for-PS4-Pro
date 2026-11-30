@@ -18,7 +18,7 @@ toolchain). It opens a console-style game library where your PS2 games appear wi
 titles and cover art. You can add games by copying ISOs from a USB drive or by **ripping a PS2
 disc** from a disc drive, all from the controller with no PC needed.
 
-> **Status: early development (v0.10).** The app, the game library, USB copying and disc ripping
+> **Status: early development (v0.11).** The app, the game library, USB copying and disc ripping
 > work, and every major PS2 component is implemented and tested. Commercial games **do not boot
 > yet**: booting the real PS2 BIOS still needs bring-up testing. See [Status](#status).
 
@@ -95,6 +95,19 @@ updates when they finish.
    - **FTP:** copy files to `/data/ps2emu/bios` and `/data/ps2emu/isos`, then press **△** to rescan.
 
 You must dump the BIOS from your own PS2; it is not included.
+
+### Install troubleshooting
+- **"Can't install" / CE-36329-3 / CE-36244-9:** packages up to v0.10 had an invalid title ID
+  (`PS2E00001`; PS4 title IDs must be 4 letters + 5 digits) and were missing the OpenOrbis runtime
+  modules. Use **v0.11 or newer** (title ID `PSEM00001`).
+- Make sure your homebrew enabler is active (e.g. GoldHEN loaded after every reboot) and that
+  fake-package installs are allowed (*Debug Settings → Game → Package Installer*, or GoldHEN's
+  Package Installer).
+- Copy the `.pkg` to a USB drive formatted **exFAT or FAT32**, put it in the drive's root (or a
+  `PS4` folder), and check that the download wasn't cut short: compare it with the `.sha256` file
+  next to it on the Releases page.
+- If an older attempt left a broken entry, delete it from the home screen and install again.
+- Still failing? Open an issue with the **exact error code** shown by the console.
 
 ### Folders
 

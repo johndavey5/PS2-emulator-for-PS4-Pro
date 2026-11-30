@@ -2,9 +2,9 @@
 #   export OO_PS4_TOOLCHAIN=/path/to/PS4Toolchain
 #   make -C src/platform/ps4            -> builds IV0000-PS2E00001_00-PS2EMULATOR00000.pkg
 TITLE       := PS2EMU
-VERSION     := 0.10
-TITLE_ID    := PS2E00001
-CONTENT_ID  := IV0000-PS2E00001_00-PS2EMULATOR00000
+VERSION     := 01.11
+TITLE_ID    := PSEM00001
+CONTENT_ID  := IV0000-PSEM00001_00-PS2EMULATOR00000
 
 TOOLCHAIN   := $(OO_PS4_TOOLCHAIN)
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT := 1
@@ -59,8 +59,8 @@ $(OUT)/sce_sys/param.sfo: Makefile | $(INTDIR)
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ CATEGORY --type Utf8 --maxsize 4 --value 'gd'
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ CONTENT_ID --type Utf8 --maxsize 48 --value '$(CONTENT_ID)'
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
-	# Firmware 4.50+ (PS4 Pro NEO-mode titles need it; every jailbreakable firmware is newer)
-	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ SYSTEM_VER --type Integer --maxsize 4 --value 72351744
+	# 0 = any firmware (same as the OpenOrbis samples, which install on every jailbroken firmware)
+	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ SYSTEM_VER --type Integer --maxsize 4 --value 0
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ TITLE --type Utf8 --maxsize 128 --value '$(TITLE)'
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ TITLE_ID --type Utf8 --maxsize 12 --value '$(TITLE_ID)'
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ VERSION --type Utf8 --maxsize 8 --value '$(VERSION)'
@@ -71,9 +71,13 @@ $(OUT)/sce_sys/icon0.png: sce_sys/icon0.png | $(INTDIR)
 $(OUT)/sce_sys/about/right.sprx: | $(INTDIR)
 	cp $(TOOLCHAIN)/samples/SDL2/sce_sys/about/right.sprx $@
 
-$(OUT)/$(CONTENT_ID).pkg: $(OUT)/eboot.bin $(OUT)/sce_sys/param.sfo $(OUT)/sce_sys/icon0.png $(OUT)/sce_sys/about/right.sprx
+$(OUT)/sce_module/libc.prx: | $(INTDIR)
+	mkdir -p $(OUT)/sce_module
+	cp $(TOOLCHAIN)/samples/SDL2/sce_module/libc.prx $(TOOLCHAIN)/samples/SDL2/sce_module/libSceFios2.prx $(OUT)/sce_module/
+
+$(OUT)/$(CONTENT_ID).pkg: $(OUT)/eboot.bin $(OUT)/sce_sys/param.sfo $(OUT)/sce_sys/icon0.png $(OUT)/sce_sys/about/right.sprx $(OUT)/sce_module/libc.prx
 	cd $(OUT) && $(TOOLCHAIN)/bin/$(CDIR)/create-gp4 -out pkg.gp4 --content-id=$(CONTENT_ID) \
-	  --files "eboot.bin sce_sys/about/right.sprx sce_sys/param.sfo sce_sys/icon0.png"
+	  --files "eboot.bin sce_sys/about/right.sprx sce_sys/param.sfo sce_sys/icon0.png sce_module/libc.prx sce_module/libSceFios2.prx"
 	cd $(OUT) && $(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core pkg_build pkg.gp4 .
 
 clean:
