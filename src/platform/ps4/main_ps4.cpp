@@ -52,8 +52,16 @@ int main(int, char**) {
     SDL_Joystick* joy = SDL_NumJoysticks() > 0 ? SDL_JoystickOpen(0) : nullptr;
 
     Canvas canvas(1280, 720);
+    // PS4 Pro: the package declares NEO-mode support (see Makefile), so a Pro runs us at full
+    // clocks. Report what we actually got so a misconfiguration is visible.
+    bool pro_console = sceKernelHasNeoMode() != 0;
+    bool pro_mode = sceKernelIsNeoMode() != 0;
+    std::printf("PS4 Pro console: %d, Pro (NEO) mode active: %d\n", pro_console, pro_mode);
     App app("/data/ps2emu", {"/mnt/usb0/ps2emu/isos", "/mnt/usb1/ps2emu/isos"},
             {"/mnt/usb0", "/mnt/usb1", "/mnt/usb2", "/mnt/usb3", "/mnt/usb4", "/mnt/usb5", "/mnt/usb6", "/mnt/usb7"});
+    if (pro_mode) app.set_platform_info("PS4 Pro mode: ON (CPU 2.1 GHz)", false);
+    else if (pro_console) app.set_platform_info("PS4 Pro mode: OFF - enable Settings > System > Boost Mode", true);
+    else app.set_platform_info("Standard PS4 (no Pro boost available)", true);
     InputState in;
     u32 buttons = 0;
     std::vector<u32> scaled((size_t)W * H);

@@ -20,6 +20,8 @@ public:
     // Advances one display frame: handles input, runs emulation, draws into the canvas.
     void frame(const InputState& in, Canvas& canvas);
     bool quit_requested() const { return quit_; }
+    // Short platform status shown in the library header (e.g. "PS4 Pro mode").
+    void set_platform_info(const std::string& s, bool warn) { platform_info_ = s; platform_warn_ = warn; }
     bool in_game() const { return screen_ == Screen::Game || screen_ == Screen::Paused; }
 
 private:
@@ -64,6 +66,8 @@ private:
     std::string msg_title_, msg_body_;
     Screen msg_return_ = Screen::Library;
     bool quit_ = false;
+    std::string platform_info_;
+    bool platform_warn_ = false;
     // File manager
     std::vector<std::string> browse_roots_;
     std::string cur_dir_;  // empty = list of drives

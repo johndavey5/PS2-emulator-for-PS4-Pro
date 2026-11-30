@@ -238,6 +238,7 @@ void App::draw_library(Canvas& c) {
     c.clear(kBg);
     c.fill_rect(0, 0, c.w, 64, kPanel);
     c.text(32, 20, "PS2EMU", 3, kAccent);
+    if (!platform_info_.empty()) c.text(200, 28, platform_info_, 1, platform_warn_ ? kWarn : rgb(110, 220, 120));
     std::string bios_label = bios_.empty() ? "BIOS: none" : "BIOS: " + bios_[std::clamp(bios_sel_, 0, (int)bios_.size() - 1)].description;
     c.text(c.w - 32 - Canvas::text_width(bios_label, 2), 24, bios_label, 2, bios_.empty() ? kWarn : kDim);
 
