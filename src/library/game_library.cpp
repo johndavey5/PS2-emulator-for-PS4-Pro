@@ -7,7 +7,6 @@
 #include <cctype>
 
 static const char* kCoverUrl = "https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/";
-static const char* kPs1CoverUrl = "https://raw.githubusercontent.com/xlenore/psx-covers/main/covers/default/";
 static const char* kGameIndexUrl = "https://raw.githubusercontent.com/PCSX2/pcsx2/master/bin/resources/GameIndex.yaml";
 
 AppPaths AppPaths::from_root(const std::string& root) {
@@ -77,9 +76,8 @@ GameLibrary::~GameLibrary() {
     if (worker_.joinable()) worker_.join();
 }
 
-static bool is_disc_ext(const std::string& ext) {
-    return ext == "iso" || ext == "bin" || ext == "img";
-}
+// Only PS2 game ISOs are accepted.
+static bool is_disc_ext(const std::string& ext) { return ext == "iso"; }
 
 void GameLibrary::rescan() {
     auto bios = scan_bios_dir(paths_.bios);
@@ -92,6 +90,10 @@ void GameLibrary::rescan() {
         g->title = fs::stem(f);
         std::string boot;
         g->valid_disc = detect_disc_serial(f, g->serial, g->is_ps1, boot);
+        if (!g->valid_disc || g->is_ps1) {
+            LOGW("library", "skipping %s: not a PS2 game ISO", g->file_name.c_str());
+            continue;
+        }
         games.push_back(std::move(g));
     }
     {
@@ -136,7 +138,7 @@ void GameLibrary::request_cover(GameEntry* g) {
     }
     g->cover_state = CoverState::Downloading;
     std::lock_guard<std::mutex> l(q_mu_);
-    queue_.push_back({(g->is_ps1 ? "1:" : "2:") + g->serial, dest});
+    queue_.push_back({g->serial, dest});
     q_cv_.notify_one();
 }
 
@@ -150,9 +152,8 @@ void GameLibrary::worker() {
             job = queue_.front();
             queue_.pop_front();
         }
-        bool ps1 = job.first[0] == '1';
-        std::string serial = job.first.substr(2);
-        std::string url = std::string(ps1 ? kPs1CoverUrl : kCoverUrl) + serial + ".jpg";
+        std::string serial = job.first;
+        std::string url = std::string(kCoverUrl) + serial + ".jpg";
         std::vector<unsigned char> body;
         int status = 0;
         bool ok = http_get(url, body, &status) && body.size() > 100;

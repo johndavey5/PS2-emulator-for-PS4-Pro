@@ -12,7 +12,7 @@
 struct AppPaths {
     std::string root;    // e.g. /data/ps2emu on PS4, ./ps2emu_data on desktop
     std::string bios;    // <root>/bios   - put PS2 BIOS dumps here
-    std::string isos;    // <root>/isos   - put game images (.iso / .bin) here
+    std::string isos;    // <root>/isos   - put PS2 game ISOs (.iso) here
     std::string covers;  // <root>/covers - downloaded cover art cache
     std::string config;  // <root>/config
     static AppPaths from_root(const std::string& root);
