@@ -4,7 +4,7 @@
 <p align="center"><b>A PlayStation 2 emulator for PS4 / PS4 Pro</b>, written from scratch in C++17</p>
 
 <p align="center">
-  <a href="https://github.com/johndavey5/PS2-emulator-for-PS4-Pro/releases/latest"><b>Download the latest PKG</b></a> ·
+  <a href="https://github.com/johndavey5/PS2-emulator-for-PS4-Pro/releases"><b>Download the latest PKG</b></a> ·
   <a href="#install-on-ps4--ps4-pro">Install</a> ·
   <a href="#controls">Controls</a> ·
   <a href="#status">Status</a> ·
@@ -85,7 +85,7 @@ updates when they finish.
 
 1. You need a jailbroken PS4 or PS4 Pro with a homebrew enabler (e.g. GoldHEN).
 2. Download `PS2EMU-vX.YY.pkg` from the
-   [latest release](https://github.com/johndavey5/PS2-emulator-for-PS4-Pro/releases/latest) and
+   [latest release](https://github.com/johndavey5/PS2-emulator-for-PS4-Pro/releases) and
    install it with the Package Installer (GoldHEN or Debug Settings).
 3. Launch **PS2EMU**. On a PS4 Pro, the top bar shows **PS4 Pro mode**.
 4. Add your BIOS and games:
