@@ -94,6 +94,14 @@ int main(int argc, char** argv) {
             app.frame(in, canvas);
             std::this_thread::sleep_for(std::chrono::milliseconds(33));
         }
+        if (std::getenv("PS2EMU_DIRECT") && app.in_game()) {  // test the console fast path
+            Canvas big(1920, 1080);
+            if (app.present_direct(big.px.data(), 1920, 1080, 1920, false)) {
+                bool ok2 = save_screenshot(big, screenshot);
+                std::printf("screenshot %s (direct 1080p): %s\n", screenshot, ok2 ? "ok" : SDL_GetError());
+                return ok2 ? 0 : 1;
+            }
+        }
         bool ok = save_screenshot(canvas, screenshot);
         std::printf("screenshot %s: %s\n", screenshot, ok ? "ok" : SDL_GetError());
         return ok ? 0 : 1;

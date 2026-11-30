@@ -3,11 +3,14 @@
 #include "library/bios_scanner.h"
 #include "library/fs_util.h"
 #include "library/file_copier.h"
+#include "ui/scaler.h"
 #include <chrono>
 #include <cstdlib>
 #include <thread>
 #include "common/log.h"
 #include <cstdio>
+#include <cmath>
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <vector>
@@ -553,6 +556,34 @@ static void test_vu_jit_fuzz() {
     CHECK_EQ(mismatches, 0);
 }
 
+static void test_frame_scaler() {
+    std::printf("Frame scaler vs floating-point bilinear\n");
+    const int sw = 64, sh = 48, dw = 150, dh = 113;
+    std::vector<u32> src(sw * sh);
+    u32 seed = 5;
+    for (auto& p : src) { seed = seed * 1103515245u + 12345u; p = seed; }
+    std::vector<u32> out(dw * dh, 0);
+    FrameScaler fs;
+    fs.scale(src.data(), sw, sh, out.data(), dw, 0, 0, dw, dh, false);
+    int worst = 0;
+    for (int y = 0; y < dh; y++)
+        for (int x = 0; x < dw; x++) {
+            float fx = std::max(0.0f, (x + 0.5f) * sw / dw - 0.5f), fy = std::max(0.0f, (y + 0.5f) * sh / dh - 0.5f);
+            int x0 = std::min((int)fx, sw - 1), y0 = std::min((int)fy, sh - 1);
+            int x1 = std::min(x0 + 1, sw - 1), y1 = std::min(y0 + 1, sh - 1);
+            float tx = fx - x0, ty = fy - y0;
+            for (int c = 0; c < 24; c += 8) {
+                auto ch = [&](int xx, int yy) { return (float)((src[yy * sw + xx] >> c) & 0xFF); };
+                float ref = (ch(x0, y0) * (1 - tx) + ch(x1, y0) * tx) * (1 - ty) + (ch(x0, y1) * (1 - tx) + ch(x1, y1) * tx) * ty;
+                int got = (out[y * dw + x] >> c) & 0xFF;
+                worst = std::max(worst, (int)std::fabs(got - ref));
+            }
+        }
+    if (worst > 2) std::printf("  worst channel error %d\n", worst);
+    CHECK_EQ(worst <= 2, true);
+    CHECK_EQ(out[0] >> 24, 0xFFu);
+}
+
 static void test_file_copier() {
     std::printf("File manager: classify + copy\n");
     std::string dir = "/tmp/ps2emu_copier_test";
@@ -623,6 +654,7 @@ int main(int argc, char** argv) {
     test_vu();
     test_vu_jit_fuzz();
     test_file_copier();
+    test_frame_scaler();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed ? 1 : 0;
 }

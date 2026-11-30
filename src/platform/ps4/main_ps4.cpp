@@ -62,6 +62,7 @@ int main(int, char**) {
     if (pro_mode) app.set_platform_info("PS4 Pro mode: ON (CPU 2.1 GHz)", false);
     else if (pro_console) app.set_platform_info("PS4 Pro mode: OFF - enable Settings > System > Boost Mode", true);
     else app.set_platform_info("Standard PS4 (no Pro boost available)", true);
+    app.set_direct_present(true);
     InputState in;
     u32 buttons = 0;
     std::vector<u32> scaled((size_t)W * H);
@@ -82,9 +83,15 @@ int main(int, char**) {
         if ((buttons & BTN_L3) && (buttons & BTN_R3)) in.buttons = (buttons & ~(BTN_L3 | BTN_R3)) | BTN_MENU;
         app.frame(in, canvas);
 
-        // Scale 1280x720 RGBA -> window surface (BGRA/ARGB8888), 1.5x nearest-neighbour.
         SDL_LockSurface(surface);
         u8* dst = (u8*)surface->pixels;
+        // In game: the emulator image goes straight to the 1080p surface (fast path).
+        if (app.present_direct((u32*)dst, W, H, surface->pitch / 4, true)) {
+            SDL_UnlockSurface(surface);
+            SDL_UpdateWindowSurface(window);
+            continue;
+        }
+        // Menus: scale the 1280x720 RGBA canvas -> window surface (BGRA/ARGB8888), 1.5x.
         for (int y = 0; y < H; y++) {
             const u32* srow = &canvas.px[(size_t)(y * 2 / 3) * canvas.w];
             u32* drow = (u32*)(dst + (size_t)y * surface->pitch);

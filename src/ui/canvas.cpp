@@ -92,6 +92,22 @@ int Canvas::text(int x, int y, const std::string& s, int scale, u32 c) {
     return cx - x;
 }
 
+void Canvas::text_raw(u32* dst, int pitch, int w, int h, int x, int y, const std::string& s, int scale, u32 color) {
+    int cx = x;
+    for (unsigned char ch : s) {
+        const unsigned char* glyph = font8x8_basic[ch < 128 ? ch : '?'];
+        for (int gy = 0; gy < 8 * scale; gy++) {
+            int py = y + gy;
+            if (py < 0 || py >= h) continue;
+            for (int gx = 0; gx < 8 * scale; gx++) {
+                int px = cx + gx;
+                if (px >= 0 && px < w && (glyph[gy / scale] & (1 << (gx / scale)))) dst[(size_t)py * pitch + px] = color;
+            }
+        }
+        cx += 8 * scale;
+    }
+}
+
 void Canvas::blit_scaled(const Image& img, int x, int y, int dw, int dh, bool smooth) {
     if (!img.empty()) blit_scaled(img.px.data(), img.w, img.h, x, y, dw, dh, smooth);
 }

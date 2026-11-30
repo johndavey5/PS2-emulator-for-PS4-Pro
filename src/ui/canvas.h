@@ -23,6 +23,8 @@ public:
     // 8x8 bitmap font scaled by an integer factor. Returns the drawn width.
     int text(int x, int y, const std::string& s, int scale, u32 c);
     static int text_width(const std::string& s, int scale) { return (int)s.size() * 8 * scale; }
+    // 8x8 text drawn straight into a raw 32-bit surface (any pixel order: 'color' is written as-is).
+    static void text_raw(u32* dst, int pitch, int w, int h, int x, int y, const std::string& s, int scale, u32 color);
     void blit_scaled(const Image& img, int x, int y, int dw, int dh, bool smooth = true);
     void blit_scaled(const u32* src, int sw, int sh, int x, int y, int dw, int dh, bool smooth);
 

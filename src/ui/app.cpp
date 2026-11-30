@@ -157,7 +157,7 @@ void App::frame(const InputState& in, Canvas& c) {
     switch (screen_) {
         case Screen::Library: draw_library(c); break;
         case Screen::BiosSelect: draw_bios(c); break;
-        case Screen::Game: draw_game(c); break;
+        case Screen::Game: if (!direct_present_) draw_game(c); break;
         case Screen::Paused: draw_game(c); draw_paused(c); break;
         case Screen::Files: draw_files(c); break;
         case Screen::Message:
@@ -317,13 +317,32 @@ void App::draw_game(Canvas& c) {
     if (frame_w_ > 0 && frame_h_ > 0) {
         // 4:3 presentation, centered.
         int dh = c.h, dw = dh * 4 / 3;
-        c.blit_scaled(frame_px_.data(), frame_w_, frame_h_, (c.w - dw) / 2, 0, dw, dh, true);
+        scaler_.scale(frame_px_.data(), frame_w_, frame_h_, c.px.data(), c.w, (c.w - dw) / 2, 0, dw, dh, false);
     } else {
         c.text(40, 40, "Booting...", 3, kDim);
     }
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%.1f FPS  %s", fps_, sys_ && sys_->ee().jit_enabled() ? "JIT" : "INTERP");
     c.text(8, 8, buf, 1, rgb(120, 255, 120));
+}
+
+bool App::present_direct(u32* dst, int w, int h, int pitch, bool swap_rb) {
+    if (screen_ != Screen::Game) return false;
+    int dh = h, dw = std::min(w, h * 4 / 3), dx = (w - dw) / 2;
+    for (int y = 0; y < h; y++) {  // black bars
+        std::fill(dst + (size_t)y * pitch, dst + (size_t)y * pitch + dx, 0xFF000000u);
+        std::fill(dst + (size_t)y * pitch + dx + dw, dst + (size_t)y * pitch + w, 0xFF000000u);
+    }
+    if (frame_w_ > 0 && frame_h_ > 0) {
+        scaler_.scale(frame_px_.data(), frame_w_, frame_h_, dst, pitch, dx, 0, dw, dh, swap_rb);
+    } else {
+        for (int y = 0; y < h; y++) std::fill(dst + (size_t)y * pitch + dx, dst + (size_t)y * pitch + dx + dw, 0xFF000000u);
+        Canvas::text_raw(dst, pitch, w, h, dx + 40, 40, "Booting...", 4, 0xFF8C91AAu);
+    }
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.1f FPS  %s", fps_, sys_ && sys_->ee().jit_enabled() ? "JIT" : "INTERP");
+    Canvas::text_raw(dst, pitch, w, h, 12, 12, buf, 2, 0xFF78FF78u);  // green in RGBA and BGRA alike
+    return true;
 }
 
 void App::draw_paused(Canvas& c) {
